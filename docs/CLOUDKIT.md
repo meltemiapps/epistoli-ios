@@ -77,10 +77,12 @@ The schema is in `CloudKit/schema.ckdb`, in the format of Apple's `cktool`. Impo
 | `Blob` | `data` | Asset | none |
 | `Invite` | `recipient` | String (32 hex: a mailbox ID) | **QUERYABLE** |
 | | `envelope` | Bytes (an OpenPGP message) | none |
+| `cloudkit.share` | `cloudkit.title`, `cloudkit.type`, `cloudkit.thumbnailImageData` | CloudKit's own type for `CKShare` (the app sets none of these fields) | none |
 
 - `Envelope` and `Blob` get a **QUERYABLE** index on `recordName` (shown as `___recordID`), so they can be browsed in Console. They live in private zones, where only the owner and participants can query.
 - `Invite` gets **no** `recordName` index: in the public database it would let any signed-in user list every `Invite`. Its only index is `recipient`.
-- In Development, CloudKit creates record types and fields the first time a build saves them ("just-in-time" schema). The device test plan below creates all three.
+- `cloudkit.share` is CloudKit's system type for `CKShare`: each chat zone has one zone-wide share. Development creates it the first time a chat is shared (device test step 4). **Production can't create it on first use**: TestFlight sends then fail with "Cannot create new type cloudkit.share in production schema". It must be in the schema before the Production deploy.
+- In Development, CloudKit creates record types and fields the first time a build saves them ("just-in-time" schema). The device test plan below creates all four.
 - The one index the app needs, `Invite.recipient`, is not created automatically. Without it the invitation query fails, so it must be added in Console, in Development, before step 3 of the device test plan.
 
 ## Turning it on (the owner, with the Apple account)
@@ -114,7 +116,8 @@ TestFlight and App Store builds use the **Production** environment, which has it
 1. Finish the device test plan in Development first, so the schema is final.
 2. Sign in at https://icloud.developer.apple.com/ with an account that can edit Production (the team's Account Holder or Admin).
 3. Select **CloudKit Database**, then choose `iCloud.com.meltemiapps.epistoli` in the container list at the top.
-4. In the Development environment, check **Schema › Record Types**. It should show exactly `Envelope` (fields `envelope`, `envelopeFile`, `sender`), `Blob` (`data`) and `Invite` (`envelope`, `recipient`). Delete any stray test types or fields **now**: after the deploy they can't be removed.
+4. In the Development environment, check **Schema › Record Types**. It should show exactly `Envelope` (fields `envelope`, `envelopeFile`, `sender`), `Blob` (`data`), `Invite` (`envelope`, `recipient`) and **`cloudkit.share`** (`cloudkit.title`, `cloudkit.type`, `cloudkit.thumbnailImageData`).
+   - **`cloudkit.share` must exist before you deploy.** If it's missing, send one message from a Debug build (device test step 4) to create it, or add it in Console (Schema › Record Types, plus, `cloudkit.share`). Without it, every TestFlight and App Store send fails with "Cannot create new type cloudkit.share in production schema". Delete any stray test types or fields **now**: after the deploy they can't be removed.
 5. Check **Schema › Indexes**:
    - `Invite`: only `recipient` QUERYABLE. **No** index on `recordName`. If one exists, delete it.
    - `Envelope` and `Blob`: `recordName` QUERYABLE.
@@ -129,8 +132,8 @@ TestFlight and App Store builds use the **Production** environment, which has it
    - World off means someone not signed in to iCloud can't read or query `Invite`s at all.
    - Authenticated has no Write: only the creator can change or delete an `Invite`.
    - `Envelope` and `Blob` live only in private zones, where the CKShare decides access, so their roles don't matter. Leave them as they are.
-7. On the left, select **Deploy Schema Changes…**. Review the pending changes: three record types, their fields, the indexes and the security roles. Then click **Deploy**.
-8. Switch the environment selector to **Production** and confirm that the three record types, the indexes (still no `recordName` index on `Invite`) and the `Invite` roles are there.
+7. On the left, select **Deploy Schema Changes…**. Review the pending changes: four record types (including `cloudkit.share`), their fields, the indexes and the security roles. Then click **Deploy**.
+8. Switch the environment selector to **Production** and confirm that the four record types (including `cloudkit.share`), the indexes (still no `recordName` index on `Invite`) and the `Invite` roles are there.
 
 ## Device test plan
 
