@@ -1,3 +1,5 @@
+import CloudKit
+import KeyExchangeTestSupport
 import Foundation
 import GRDB
 import Testing
@@ -357,5 +359,40 @@ private func contains(_ haystack: Data, _ needle: String) -> Bool { haystack.ran
         let (cloud, maria, _) = try pair()
         try await maria.transport.subscribeToAlerts()
         #expect(await cloud.subscriptions[maria.user] == "New message")
+    }
+}
+
+@Suite struct CloudKitBlockingAndBackupTests {
+    @Test func invitationsFromABlockedContactAreDropped() async throws {
+        let (cloud, maria, nikos) = try pair()
+        try nikos.contacts.setBlocked(try nikos.contact(maria).id, true)
+        let chat = try maria.chat(with: nikos)
+        try await maria.messenger.send(text: "Καλησπέρα!", in: chat)
+        let report = try await nikos.messenger.receive()
+        #expect(report.blocked == 1 && report.joined == 0 && report.received == 0)
+        #expect(try nikos.store.conversation(chat) == nil)
+        // Nikos never joined: Maria's share has no accepted participant.
+        #expect(await cloud.zones[maria.user]?.values.first?.accepted.isEmpty ?? true)
+    }
+
+    @Test func backupRecordHoldsOnlyTheSealedBytes() throws {
+        let identities = IdentityStore(store: MemorySecretStore(), wrapper: try SecureEnclaveKeyWrapper.ephemeral())
+        let maria = try identities.create(displayName: "Μαρία", address: CloudKitTransport.address(forUser: "_aaaa1111")!)
+        let sealed = try KeyBackup.seal(KeyBackupContents(identity: maria, contacts: []), passphrase: "orbit velvet candle ripple")
+        let record = CloudKitKeyBackupStore.record(for: sealed)
+        #expect(record.recordType == "KeyBackup")
+        #expect(record.recordID.recordName == "key-backup")
+        #expect(record.recordID.zoneID == CKRecordZone.default().zoneID)
+        #expect(record.allKeys() == ["backup"])
+        let stored = try #require(record["backup"] as? Data)
+        #expect(stored == sealed)
+        for text in ["Μαρία", maria.address.rawValue, "_aaaa1111", maria.mailbox.hex, maria.fingerprint.hex] {
+            #expect(stored.range(of: Data(text.utf8)) == nil, "\(text) in the backup record")
+        }
+        #expect(PrivateKeyLeakScanner(privateKey: maria.privateKey, publicKey: maria.publicKey).encodingsFound(in: stored).isEmpty)
+        // Updating an existing record drops any other field.
+        let old = CKRecord(recordType: "KeyBackup", recordID: CloudKitKeyBackupStore.recordID)
+        old["note"] = "x" as NSString
+        #expect(CloudKitKeyBackupStore.record(for: sealed, updating: old).allKeys() == ["backup"])
     }
 }

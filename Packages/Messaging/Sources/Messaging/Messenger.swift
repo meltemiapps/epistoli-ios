@@ -39,6 +39,8 @@ public struct ReceiveReport: Equatable, Sendable {
     public var waiting = 0
     /// Conversations joined from invitations (CloudKit shares accepted).
     public var joined = 0
+    /// Messages and invitations from blocked contacts, dropped.
+    public var blocked = 0
 
     public init() {}
 }
@@ -193,7 +195,8 @@ public final class Messenger: Sendable {
 
     // MARK: Receiving
 
-    private enum Outcome { case received, joined, duplicate, rejected, waiting }
+    /// `blocked`: from someone we blocked; removed without a trace and without telling them.
+    private enum Outcome { case received, joined, duplicate, rejected, waiting, blocked }
 
     /// One pass over our mailbox. Safe to call often; envelopes already processed are skipped.
     @discardableResult
@@ -206,6 +209,7 @@ public final class Messenger: Sendable {
             report.rejected += more.rejected
             report.joined += more.joined
             report.waiting = more.waiting
+            report.blocked += more.blocked
         }
         return report
     }
@@ -224,6 +228,7 @@ public final class Messenger: Sendable {
             case .received: report.received += 1; try await transport.remove(item)
             case .joined: report.joined += 1; try await transport.remove(item)
             case .duplicate: try await transport.remove(item)
+            case .blocked: report.blocked += 1; try await transport.remove(item)
             case .rejected: report.rejected += 1; try await transport.reject(item)
             case .waiting: report.waiting += 1
             }
@@ -252,6 +257,7 @@ public final class Messenger: Sendable {
             break
         }
         guard let (sender, body) = found else { return .waiting }
+        if sender.isBlocked { return .blocked }
         let invitation = try Invitation.decode(body)
         guard invitation.v == Invitation.version, invitation.from == sender.address else { return .rejected }
         switch invitation.conversation.kind {
@@ -273,6 +279,7 @@ public final class Messenger: Sendable {
         let all = try contacts.all()
         // Only people we've added can message us. Anyone else's envelope waits until we add them.
         guard let sender = all.first(where: { $0.address == envelope.from }) else { return .waiting }
+        if sender.isBlocked { return .blocked }
         let senderKey = try PGPPublicKey(data: sender.currentKey.publicKey)
 
         let body: Data

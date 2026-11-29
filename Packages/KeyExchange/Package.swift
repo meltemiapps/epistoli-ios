@@ -20,6 +20,9 @@ let package = Package(
         .target(name: "KeyExchange", dependencies: [
             "EpistoliCore", "SealedCrypto", "SealedStorage",
             .product(name: "GRDB", package: "GRDB.swift"),
+        ], resources: [
+            // EFF Large Wordlist (CC BY 3.0 US), words only: generated backup passphrases.
+            .copy("Resources/eff_large_wordlist.txt"),
         ]),
         .target(name: "KeyExchangeTestSupport", dependencies: [
             "SealedCrypto", .product(name: "GRDB", package: "GRDB.swift"),

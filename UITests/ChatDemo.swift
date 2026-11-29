@@ -23,6 +23,8 @@ final class ChatDemo: XCTestCase {
         app = XCUIApplication()
         if let root = env["LOOPBACK_ROOT"] { app.launchArguments += ["-loopback.root", root] }
         if let bg = env["BG"] { app.launchArguments += ["-appearance.background", bg] }
+        // The one-time "Back up your key?" offer after the first contact would cover the list.
+        app.launchArguments += ["-backup.offeredOnce", "YES"]
         app.launch()
     }
 

@@ -31,7 +31,7 @@ import Testing
     @Test func screenListsEveryEntryInTheFile() throws {
         let text = try String(contentsOf: Self.repoFile, encoding: .utf8)
         let expected = Self.tableNames(text)
-        #expect(expected.count == 10)
+        #expect(expected.count == 11)
         #expect(Set(Self.sectionNames(text)) == Set(expected), "every table row needs a licence text section and vice versa")
 
         let screen = AcknowledgementsView()

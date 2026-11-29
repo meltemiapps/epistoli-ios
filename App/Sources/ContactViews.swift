@@ -61,7 +61,7 @@ struct KeyChangeWarning: View {
             Label("\(name)'s key has changed", systemImage: "exclamationmark.triangle.fill")
                 .font(.system(size: 17, weight: .semibold))
                 .labelStyle(WarningLabelStyle())
-            Text("This usually means \(name) has a new phone or reinstalled \(Brand.displayName). Keys stay on one device, so a new phone always means a new key.")
+            Text("This usually means \(name) has a new phone or reinstalled \(Brand.displayName) without restoring a key backup.")
                 .font(.system(size: 14)).lineSpacing(2)
             Text("Until you scan \(name)'s code again in person, you can't be sure messages are really from \(name). Next time you meet, open the QR button, tap Scan and scan their code.")
                 .font(.system(size: 14)).lineSpacing(2).opacity(0.85)
@@ -112,6 +112,8 @@ struct ContactDetailView: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var confirmingDelete = false
+    @State private var confirmingBlock = false
+    @State private var reporting = false
 
     var body: some View {
         if let contact = model.contact(id: contactID) {
@@ -125,6 +127,12 @@ struct ContactDetailView: View {
                     Text(contact.displayName).font(.system(size: 20, weight: .bold))
                     VerificationBadge(state: contact.verification)
                     FingerprintView(fingerprint: Fingerprint(hex: contact.currentKey.fingerprint), title: "Fingerprint")
+                }
+
+                if contact.isBlocked {
+                    Note(systemImage: "hand.raised.fill",
+                         text: "You blocked \(contact.displayName). Their messages and invitations are dropped, and they aren't told.")
+                        .accessibilityIdentifier("contact.blockedNote")
                 }
 
                 if contact.needsKeyChangeWarning {
@@ -166,8 +174,37 @@ struct ContactDetailView: View {
                         .font(.system(size: 12)).opacity(0.85).padding(.horizontal, 6)
                 }
 
-                Button("Delete contact…") { confirmingDelete = true }
+                VStack(spacing: 8) {
+                    if contact.isBlocked {
+                        Button { try? model.setBlocked(contact, false) } label: {
+                            Label("Unblock \(contact.displayName)", systemImage: "hand.raised.slash")
+                        }
+                        .buttonStyle(SoftButtonStyle())
+                        .accessibilityIdentifier("contact.unblock")
+                    } else {
+                        Button { confirmingBlock = true } label: {
+                            Label("Block \(contact.displayName)…", systemImage: "hand.raised")
+                        }
+                        .buttonStyle(DestructiveButtonStyle())
+                        .accessibilityIdentifier("contact.block")
+                    }
+                    Button { reporting = true } label: {
+                        Label("Report \(contact.displayName)…", systemImage: "exclamationmark.bubble")
+                    }
                     .buttonStyle(DestructiveButtonStyle())
+                    .accessibilityIdentifier("contact.report")
+                    Button("Delete contact…") { confirmingDelete = true }
+                        .buttonStyle(DestructiveButtonStyle())
+                }
+            }
+            .confirmationDialog("Block \(contact.displayName)?", isPresented: $confirmingBlock, titleVisibility: .visible) {
+                Button("Block", role: .destructive) { try? model.setBlocked(contact, true) }
+                    .accessibilityIdentifier("contact.confirmBlock")
+            } message: {
+                Text("Their messages and chat invitations will be dropped without telling them. Their key and your chats stay, and you can unblock them later.")
+            }
+            .sheet(isPresented: $reporting) {
+                ReportSheet(contact: contact, conversationID: model.directChatID(with: contact))
             }
             .alert("Rename", isPresented: $renaming) {
                 TextField("Name", text: $newName)

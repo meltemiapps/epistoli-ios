@@ -14,6 +14,7 @@ enum Route: Hashable {
     case appearance
     case acknowledgements
     case acknowledgement(Acknowledgement)
+    case keyBackup(KeyBackupView.Mode)
 }
 
 /// The navigation path, shared so any page can open another or return to the list.
@@ -58,7 +59,17 @@ struct MainView: View {
     @State private var router = Router()
 
     var body: some View {
-        content.task { model.startReceiving() }
+        @Bindable var model = model
+        content
+            .task { model.startReceiving() }
+            .alert(model.backupStatus == .none ? "Back up your key?" : "Back up again?", isPresented: $model.offerBackup) {
+                Button("Back up now") { router.open(.keyBackup(model.backupStatus == .none ? .create : .update)) }
+                Button("Not now", role: .cancel) {}
+            } message: {
+                Text(model.backupStatus == .none
+                     ? "A backup lets a new phone keep your key and contacts, so your family doesn't need to scan your code again."
+                     : "Your contacts changed since your last backup. Back up now so a new phone gets them too.")
+            }
     }
 
     @ViewBuilder private var content: some View {
@@ -98,6 +109,7 @@ struct RouteView: View {
         case .appearance: AppearanceView()
         case .acknowledgements: AcknowledgementsView()
         case .acknowledgement(let entry): AcknowledgementDetailView(entry: entry)
+        case .keyBackup(let mode): KeyBackupView(mode: mode)
         }
     }
 }

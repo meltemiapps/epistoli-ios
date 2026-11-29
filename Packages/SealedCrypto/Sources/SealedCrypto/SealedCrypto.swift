@@ -44,6 +44,8 @@ public enum SealedCryptoError: Error, Equatable, Sendable {
     case decryptionFailed(String)
     /// A key could not be parsed or used.
     case invalidKey(String)
+    /// Passphrase decryption failed: a wrong passphrase, or the data was changed or damaged.
+    case passphraseRejected(String)
     case other(String)
 
     init(_ error: NSError?) {
@@ -51,6 +53,7 @@ public enum SealedCryptoError: Error, Equatable, Sendable {
         if message.hasPrefix(PgpbridgeErrPrefixSignature) { self = .signatureInvalid(message) }
         else if message.hasPrefix(PgpbridgeErrPrefixDecrypt) { self = .decryptionFailed(message) }
         else if message.hasPrefix(PgpbridgeErrPrefixKey) { self = .invalidKey(message) }
+        else if message.hasPrefix(PgpbridgeErrPrefixPassphrase) { self = .passphraseRejected(message) }
         else { self = .other(message) }
     }
 }
@@ -120,5 +123,17 @@ public enum SealedCrypto {
     /// Imports an ASCII-armoured public key. Rejects private keys and keys that cannot encrypt and verify.
     public static func importArmored(_ armored: String) throws -> PGPPublicKey {
         try PGPPublicKey(data: try call { PgpbridgeImportArmoredPublicKey(armored, $0) })
+    }
+
+    /// Encrypts with a passphrase only: Argon2 (3 passes, 4 lanes, 64 MiB) and AEAD (RFC 9580).
+    /// Used for the key backup. The passphrase is not kept anywhere.
+    public static func encrypt(_ plaintext: Data, passphrase: String) throws -> Data {
+        try call { PgpbridgeEncryptWithPassphrase(plaintext, Data(passphrase.utf8), $0) }
+    }
+
+    /// Decrypts a message from `encrypt(_:passphrase:)`. Throws `passphraseRejected` for a wrong
+    /// passphrase or changed data; never returns unauthenticated plaintext.
+    public static func decrypt(_ ciphertext: Data, passphrase: String) throws -> Data {
+        try call { PgpbridgeDecryptWithPassphrase(ciphertext, Data(passphrase.utf8), $0) }
     }
 }

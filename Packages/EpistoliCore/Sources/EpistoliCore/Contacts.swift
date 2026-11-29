@@ -49,9 +49,12 @@ public struct Contact: Equatable, Sendable, Identifiable {
     /// Their random mailbox ID, from their contact code. `nil` for group members we were introduced
     /// to (we never saw their code): we can't invite them to a chat until we add them by code.
     public var mailbox: MailboxID?
+    /// When we blocked them; `nil` if not blocked. Their messages and invitations are dropped
+    /// without telling them.
+    public var blockedAt: Date?
 
     public init(id: UUID = UUID(), displayName: String, address: TransportAddress, keys: [ContactKey], keyChangedAt: Date? = nil,
-                mailbox: MailboxID? = nil) {
+                mailbox: MailboxID? = nil, blockedAt: Date? = nil) {
         precondition(!keys.isEmpty, "a contact needs a key")
         self.id = id
         self.displayName = displayName
@@ -59,7 +62,10 @@ public struct Contact: Equatable, Sendable, Identifiable {
         self.keys = keys
         self.keyChangedAt = keyChangedAt
         self.mailbox = mailbox
+        self.blockedAt = blockedAt
     }
+
+    public var isBlocked: Bool { blockedAt != nil }
 
     public var currentKey: ContactKey { keys[keys.count - 1] }
 

@@ -7,7 +7,7 @@
 
 ## Before family rollout beyond TestFlight build 1
 
-- **Encrypted key backup** (passphrase-protected, stored in the user's own iCloud Drive), required before family rollout beyond TestFlight build 1. In v1 keys are device-only: a lost, reset or replaced phone means a new key, every contact sees a key-change warning, and each of them has to scan the new code in person.
+- **Encrypted key backup**: done in build 1.0.0 (2). Passphrase-sealed (OpenPGP, Argon2, AEAD) and stored in the user's own iCloud private database, not iCloud Drive; restoring keeps the same key, so contacts see no key change. See `docs/CLOUDKIT.md`, "Key backup".
 
 ## Before accepting outside contributions
 

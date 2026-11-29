@@ -16,6 +16,7 @@ Format (the app parses it, and a test checks it): each table row's Component is 
 | GRDB.swift | 7.12.0 | MIT | github.com/groue/GRDB.swift | SQLite toolkit |
 | SQLCipher Community Edition | 4.20.0 | BSD-3-Clause | github.com/sqlcipher/SQLCipher.swift | Encrypted database |
 | SQLite | bundled with SQLCipher | Public domain | sqlite.org | Database engine |
+| EFF Large Wordlist | 2016-07-18 | CC-BY-3.0 | eff.org/dice | Words for generated backup passphrases |
 
 ## Licence texts
 
@@ -319,4 +320,13 @@ a legal notice, here is a blessing:
     May you do good and not evil.
     May you find forgiveness for yourself and forgive others.
     May you share freely, never taking more than you give.
+```
+
+### EFF Large Wordlist
+
+```text
+EFF Large Wordlist for Passphrases, by the Electronic Frontier Foundation (Joseph Bonneau),
+https://www.eff.org/dice. Used unmodified except that the dice numbers are removed.
+Licensed under the Creative Commons Attribution 3.0 United States licence (CC BY 3.0 US):
+https://creativecommons.org/licenses/by/3.0/us/
 ```
