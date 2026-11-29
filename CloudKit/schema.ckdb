@@ -32,6 +32,25 @@ DEFINE SCHEMA
         GRANT READ TO "_world"
     );
 
+    -- cloudkit.share: CloudKit's own record type for CKShare. Every chat zone has a zone-wide share,
+    -- and Production refuses to create the type on first use ("Cannot create new type cloudkit.share
+    -- in production schema"), so it must be in the schema before the Production deploy. Fields as
+    -- Console exports them; the app sets none of them (no title, type or thumbnail).
+    RECORD TYPE "cloudkit.share" (
+        "___createTime"               TIMESTAMP,
+        "___createdBy"                REFERENCE,
+        "___etag"                     STRING,
+        "___modTime"                  TIMESTAMP,
+        "___modifiedBy"               REFERENCE,
+        "___recordID"                 REFERENCE,
+        "cloudkit.thumbnailImageData" BYTES,
+        "cloudkit.title"              STRING,
+        "cloudkit.type"               STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
     -- Invite: public database. No recordName (___recordID) index, so it can't be listed; the only
     -- query is an exact match on recipient (a random mailbox ID from the contact code). No World
     -- access; signed-in users create and read; only the creator writes (changes or deletes).
