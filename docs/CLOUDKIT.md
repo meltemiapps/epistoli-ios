@@ -146,7 +146,15 @@ TestFlight and App Store builds use the **Production** environment, which has it
 
    - World off means someone not signed in to iCloud can't read or query `Invite`s at all.
    - Authenticated has no Write: only the creator can change or delete an `Invite`.
-   - `Envelope` and `Blob` live only in private zones, where the CKShare decides access, so their roles don't matter. Leave them as they are.
+   - `Envelope`, `Blob` and `KeyBackup` live only in private databases (the CKShare decides access to `Envelope` and `Blob`), so their roles never come into play. They still grant nothing beyond the creator's, so nothing of theirs could be read or created in the public database by mistake:
+
+     | Role | Create | Read | Write |
+     |---|---|---|---|
+     | World | off | **off** | off |
+     | Authenticated | **off** | off | off |
+     | Creator | on | on | **on** |
+
+     In `CloudKit/schema.ckdb` that is only `GRANT WRITE TO "_creator"`. Console's defaults (World read, Authenticated create) must be switched off for these three types.
 7. On the left, select **Deploy Schema Changes…**. Review the pending changes: five record types (including `KeyBackup` and `cloudkit.share`), their fields, the indexes and the security roles. Then click **Deploy**.
 8. Switch the environment selector to **Production** and confirm that the five record types (including `KeyBackup` and `cloudkit.share`), the indexes (still no `recordName` index on `Invite`) and the `Invite` roles are there.
 

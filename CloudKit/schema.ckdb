@@ -1,8 +1,10 @@
 DEFINE SCHEMA
 
     -- Section 5 record types (docs/CLOUDKIT.md). Envelope and Blob live in per-conversation zones in
-    -- the owner's private database, reached by participants through the shared database; security
-    -- roles don't apply there (the CKShare decides). Invite lives in the public database.
+    -- the owner's private database, reached by participants through the shared database (the CKShare
+    -- decides access there). Security roles apply only in the public database, so Envelope, Blob and
+    -- KeyBackup grant nothing beyond the creator's: no World read and no Authenticated create, in case
+    -- one is ever saved to the public database by mistake. Invite lives in the public database.
 
     RECORD TYPE Envelope (
         "___createTime" TIMESTAMP,
@@ -14,9 +16,7 @@ DEFINE SCHEMA
         envelope        BYTES,
         envelopeFile    ASSET,
         sender          STRING,
-        GRANT WRITE TO "_creator",
-        GRANT CREATE TO "_icloud",
-        GRANT READ TO "_world"
+        GRANT WRITE TO "_creator"
     );
 
     RECORD TYPE Blob (
@@ -27,9 +27,7 @@ DEFINE SCHEMA
         "___modifiedBy" REFERENCE,
         "___recordID"   REFERENCE QUERYABLE,
         data            ASSET,
-        GRANT WRITE TO "_creator",
-        GRANT CREATE TO "_icloud",
-        GRANT READ TO "_world"
+        GRANT WRITE TO "_creator"
     );
 
     -- KeyBackup: the passphrase-sealed key backup (docs/CLOUDKIT.md, "Key backup"). One record,
@@ -43,9 +41,7 @@ DEFINE SCHEMA
         "___modifiedBy" REFERENCE,
         "___recordID"   REFERENCE,
         backup          BYTES,
-        GRANT WRITE TO "_creator",
-        GRANT CREATE TO "_icloud",
-        GRANT READ TO "_world"
+        GRANT WRITE TO "_creator"
     );
 
     -- cloudkit.share: CloudKit's own record type for CKShare. Every chat zone has a zone-wide share,

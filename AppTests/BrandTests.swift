@@ -25,6 +25,10 @@ import Testing
         #expect(Bundle.main.object(forInfoDictionaryKey: "ITSAppUsesNonExemptEncryption") as? Bool == false)
     }
 
+    @Test func reportGoesToTheSupportAddress() {
+        #expect(Brand.string(for: "SupportEmail") == "support@meltemiapps.co.uk")
+    }
+
     @Test func hasAnAppIcon() {
         #expect(Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") as? String == "AppIcon")
     }

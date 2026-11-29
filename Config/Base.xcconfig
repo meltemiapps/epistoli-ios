@@ -10,9 +10,8 @@ BRAND_ASCII_NAME = Epistoli
 PRODUCT_BUNDLE_IDENTIFIER = com.meltemiapps.epistoli
 BRAND_CLOUDKIT_CONTAINER = iCloud.com.meltemiapps.epistoli
 
-// Support: Report opens an email to this address. Empty here; set in Config/Local.xcconfig until
-// the address is approved for the public repo. Report says so when it's empty.
-BRAND_SUPPORT_EMAIL =
+// Support: Report opens an email to this address (public, on the Meltemi Apps website).
+BRAND_SUPPORT_EMAIL = support@meltemiapps.co.uk
 
 // Transport: loopback (section 4, a shared folder for simulators) or cloudkit (section 5).
 // cloudkit needs a signed build with the iCloud and Push Notifications capabilities
