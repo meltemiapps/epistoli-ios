@@ -52,7 +52,8 @@ targets:
           - $(PRODUCT_BUNDLE_IDENTIFIER).refresh
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        ITSAppUsesNonExemptEncryption: true
+        CFBundleIconName: AppIcon
+        ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: "Scan a family member's $(BRAND_DISPLAY_NAME) code to add their key"
         UILaunchScreen: {}
         UIApplicationSceneManifest:
