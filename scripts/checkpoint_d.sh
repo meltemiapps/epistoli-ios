@@ -8,6 +8,7 @@
 # the other's mailbox. The folder is <attempt>/loopback, kept with the screenshots for inspection.
 #
 # Usage: scripts/checkpoint_d.sh <output-dir>
+# Always the loopback transport, unsigned, whatever Config/Local.xcconfig says (it may turn on CloudKit).
 # Same simulator handling as checkpoint_c.sh: "Checkpoint A" and "Checkpoint B" are booted once and
 # never erased; each attempt uninstalls, resets the simulator keychain and reinstalls, and writes to
 # its own folder, <output-dir>/attempts/<timestamp>/. Earlier attempts are never deleted.
@@ -88,7 +89,7 @@ cd "$ROOT"
 xcodegen generate --quiet   # picks up new test files
 xcodebuild build-for-testing -project Epistoli.xcodeproj -scheme EpistoliScreenshots \
   -destination "id=$A" -derivedDataPath "$BUILD" \
-  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= -quiet
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_ENTITLEMENTS= TRANSPORT_KIND=loopback -quiet
 APP="$BUILD/Build/Products/Debug-iphonesimulator/Epistoli.app"
 
 # Clean state: uninstall, reset keychain, reinstall, then launch once and wait so the first UI test

@@ -19,6 +19,10 @@ struct AppEnvironment: Sendable {
     /// CloudKit (section 5): the container and the transport's local state folder.
     let cloud: (any CloudDatabase)?
     let cloudState: URL
+    /// The sealed key backup: the iCloud private database, or the loopback folder on simulators.
+    let backups: any KeyBackupStore
+    /// When this phone last backed up, and what the backup held (public information only).
+    let ledger: KeyBackupLedger
     let database: any DatabaseWriter
     let secrets: KeychainStore
     let wrapperTag: String
@@ -31,12 +35,14 @@ struct AppEnvironment: Sendable {
                                                   appropriateFor: nil, create: true)
         let kind = TransportKind(rawValue: Bundle.main.object(forInfoDictionaryKey: "TransportKind") as? String ?? "") ?? .loopback
         let container = Bundle.main.object(forInfoDictionaryKey: "CloudKitContainer") as? String ?? ""
+        let useCloud = kind == .cloudkit && !container.isEmpty
         return try make(service: service, wrapperTag: service + ".wrapping-key",
                         databaseURL: support.appendingPathComponent("store.sqlite"),
                         loopbackRoot: loopbackRoot(default: support.appendingPathComponent("Loopback", isDirectory: true)),
                         transportKind: kind,
-                        cloud: kind == .cloudkit && !container.isEmpty ? CloudKitDatabase(containerIdentifier: container) : nil,
-                        cloudState: support.appendingPathComponent("CloudKit", isDirectory: true))
+                        cloud: useCloud ? CloudKitDatabase(containerIdentifier: container) : nil,
+                        cloudState: support.appendingPathComponent("CloudKit", isDirectory: true),
+                        backups: useCloud ? CloudKitKeyBackupStore(containerIdentifier: container) : nil)
     }
 
     /// The loopback transport's shared folder (section 4). Simulators on one Mac pass the same
@@ -50,7 +56,7 @@ struct AppEnvironment: Sendable {
 
     static func make(service: String, wrapperTag: String, databaseURL: URL, loopbackRoot: URL,
                      transportKind: TransportKind = .loopback, cloud: (any CloudDatabase)? = nil,
-                     cloudState: URL? = nil) throws -> AppEnvironment {
+                     cloudState: URL? = nil, backups: (any KeyBackupStore)? = nil) throws -> AppEnvironment {
         let secrets = KeychainStore(service: service)
         let wrapper = try SecureEnclaveKeyWrapper(tag: wrapperTag)
         let key = try DatabaseKeyProvider(store: secrets, wrapper: wrapper).key()
@@ -59,6 +65,8 @@ struct AppEnvironment: Sendable {
                               contacts: ContactStore(db: database), conversations: ConversationStore(db: database),
                               transportKind: transportKind, loopbackRoot: loopbackRoot, cloud: cloud,
                               cloudState: cloudState ?? databaseURL.deletingLastPathComponent().appendingPathComponent("CloudKit"),
+                              backups: backups ?? FolderKeyBackupStore(folder: loopbackRoot.appendingPathComponent("backup", isDirectory: true)),
+                              ledger: KeyBackupLedger(store: secrets),
                               database: database,
                               secrets: secrets, wrapperTag: wrapperTag)
     }

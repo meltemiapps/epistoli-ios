@@ -20,34 +20,38 @@ struct OnboardingView: View {
                 }
                 .padding(.bottom, 6)
 
-                Card {
-                    Text("What should your family see?").font(.system(size: 16, weight: .semibold))
-                    TextField("", text: $name, prompt: Text("Your name").foregroundStyle(.white.opacity(0.7)))
-                        .font(.system(size: 16))
-                        .textContentType(.name)
-                        .submitLabel(.done)
-                        .focused($nameFocused)
-                        .onSubmit(create)
-                        .fieldStyle()
-                        .accessibilityLabel("Your name")
-                        .accessibilityIdentifier("onboarding.name")
-                    Text("This name is shown in your code. Your family can rename you on their phones.")
-                        .font(.system(size: 13)).opacity(0.9)
-                }
-
-                Button(action: create) {
-                    HStack(spacing: 8) {
-                        if working { ProgressView().tint(.white) }
-                        Text("Create my key")
+                if model.foundBackup != nil {
+                    RestoreBackupCard()
+                } else {
+                    Card {
+                        Text("What should your family see?").font(.system(size: 16, weight: .semibold))
+                        TextField("", text: $name, prompt: Text("Your name").foregroundStyle(.white.opacity(0.7)))
+                            .font(.system(size: 16))
+                            .textContentType(.name)
+                            .submitLabel(.done)
+                            .focused($nameFocused)
+                            .onSubmit(create)
+                            .fieldStyle()
+                            .accessibilityLabel("Your name")
+                            .accessibilityIdentifier("onboarding.name")
+                        Text("This name is shown in your code. Your family can rename you on their phones.")
+                            .font(.system(size: 13)).opacity(0.9)
                     }
+
+                    Button(action: create) {
+                        HStack(spacing: 8) {
+                            if working { ProgressView().tint(.white) }
+                            Text("Create my key")
+                        }
+                    }
+                    .buttonStyle(AccentButtonStyle())
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || working)
+                    .accessibilityIdentifier("onboarding.create")
                 }
-                .buttonStyle(AccentButtonStyle())
-                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || working)
-                .accessibilityIdentifier("onboarding.create")
 
                 Card(spacing: 6) {
                     Text("Your key").font(.system(size: 16, weight: .semibold))
-                    Text("Your encryption key is made on this device and never leaves it. There is no backup yet: on a new phone you'll get a new key, and your family will need to scan your new code in person.")
+                    Text("Your encryption key is made on this device. You can back it up to your own iCloud, locked with a passphrase only you know, so a new phone can keep the same key.")
                         .font(.system(size: 14)).lineSpacing(2).opacity(0.95)
                 }
 
@@ -65,6 +69,7 @@ struct OnboardingView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .appScreen()
+        .task { await model.lookForBackup() }
     }
 
     private func create() {

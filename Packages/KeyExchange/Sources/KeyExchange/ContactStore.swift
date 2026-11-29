@@ -34,6 +34,9 @@ public final class ContactStore: Sendable {
         migrator.registerMigration("contacts.v2-mailbox") { db in
             try db.alter(table: "contact") { t in t.add(column: "mailbox", .text) }
         }
+        migrator.registerMigration("contacts.v3-blocked") { db in
+            try db.alter(table: "contact") { t in t.add(column: "blockedAt", .datetime) }
+        }
     }
 
     /// Every contact, by name.
@@ -75,6 +78,22 @@ public final class ContactStore: Sendable {
         try db.write { try $0.execute(sql: "UPDATE contact SET displayName = ? WHERE id = ?", arguments: [trimmed, id.uuidString]) }
     }
 
+    /// Blocks or unblocks a contact. Blocking keeps their key and history.
+    public func setBlocked(_ id: UUID, _ blocked: Bool, now: Date = Date()) throws {
+        try db.write {
+            try $0.execute(sql: "UPDATE contact SET blockedAt = ? WHERE id = ?", arguments: [blocked ? now : nil, id.uuidString])
+        }
+    }
+
+    /// Replaces every contact with `contacts`, atomically: used to restore a key backup on a
+    /// new or reset phone. Ids, names, mailboxes, key histories, verification and blocks are kept.
+    public func replaceAll(with contacts: [Contact], now: Date = Date()) throws {
+        try db.write { db in
+            try db.execute(sql: "DELETE FROM contact")
+            for contact in contacts { try Self.save(contact, isNew: true, now: now, in: db) }
+        }
+    }
+
     public func delete(_ id: UUID) throws {
         try db.write { try $0.execute(sql: "DELETE FROM contact WHERE id = ?", arguments: [id.uuidString]) }
     }
@@ -83,9 +102,10 @@ public final class ContactStore: Sendable {
 
     private static func save(_ contact: Contact, isNew: Bool, now: Date, in db: Database) throws {
         if isNew {
-            try db.execute(sql: "INSERT INTO contact (id, displayName, address, keyChangedAt, createdAt, mailbox) VALUES (?, ?, ?, ?, ?, ?)",
-                           arguments: [contact.id.uuidString, contact.displayName, contact.address.rawValue, contact.keyChangedAt, now,
-                                       contact.mailbox?.hex])
+            try db.execute(sql: """
+                INSERT INTO contact (id, displayName, address, keyChangedAt, createdAt, mailbox, blockedAt) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, arguments: [contact.id.uuidString, contact.displayName, contact.address.rawValue, contact.keyChangedAt, now,
+                                 contact.mailbox?.hex, contact.blockedAt])
         } else {
             // The scanner may have renamed the contact; a code's name never overwrites it.
             try db.execute(sql: "UPDATE contact SET keyChangedAt = ?, mailbox = ? WHERE id = ?",
@@ -113,6 +133,6 @@ public final class ContactStore: Sendable {
         }
         let mailbox = (row["mailbox"] as String?).flatMap(MailboxID.init(hex:))
         return Contact(id: uuid, displayName: row["displayName"], address: address, keys: keys, keyChangedAt: row["keyChangedAt"],
-                       mailbox: mailbox)
+                       mailbox: mailbox, blockedAt: row["blockedAt"])
     }
 }

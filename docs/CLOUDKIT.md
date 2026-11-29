@@ -1,6 +1,6 @@
 # CloudKit transport (section 5)
 
-Messages travel through each family's own iCloud. There is no server of ours. The envelopes and blobs are the same as on the loopback transport (`docs/WIRE_FORMAT.md`). This file covers where they are stored in CloudKit, the steps to turn the transport on, the deploy to Production, and the device test plan.
+Messages travel through each family's own iCloud. There is no server of ours. The envelopes and blobs are the same as on the loopback transport (`docs/WIRE_FORMAT.md`). This file covers where they are stored in CloudKit, the key backup, the steps to turn the transport on, the deploy to Production, and the device test plan.
 
 Code:
 - Transport: `Packages/Messaging/Sources/Messaging/CloudKitTransport.swift`.
@@ -16,6 +16,7 @@ Code:
 | `Envelope` records, one per message, named by message ID | The conversation's zone. Participants write through their shared database. | Owner and participants |
 | `Blob` records, one per attachment, named `blob-<id>` | The conversation's zone | Owner and participants |
 | `Invite` records: how a new participant learns the share URL | **Public** database | Signed-in iCloud users who know the recipient's mailbox ID (security roles below). The content is an OpenPGP message for that one recipient. |
+| One `KeyBackup` record, named `key-backup`: the passphrase-sealed key backup (below) | Default zone of the person's own **private** database | That iCloud account only |
 
 **Addresses.** A person's address is `icloud:<their iCloud user record name>` (`CKContainer.userRecordID()`). It is chosen at onboarding, which therefore needs iCloud to be signed in. It travels in "My code". Apple's user-discoverability APIs are not used: participants are added by user record ID, and the ID comes from the code scanned in person.
 
@@ -32,6 +33,18 @@ Code:
 4. The messenger then processes the spool exactly as with loopback. Invitations are accepted only if they verify against a contact's current key. A direct chat must be between the inviter and us. Joining a share gives access to ciphertext only, and every message is still checked (`docs/WIRE_FORMAT.md`).
 5. Our own records in a zone are skipped.
 6. Owner only: delete our `Invite`s whose recipient has accepted the share, and any older than 7 days (checked at most every 15 minutes).
+
+## Key backup
+
+Code: `Packages/KeyExchange/Sources/KeyExchange/KeyBackup.swift` (contents, sealing, passphrases, the out-of-date check) and `Packages/Messaging/Sources/Messaging/CloudKitKeyBackupStore.swift` (the record). Tests: `KeyExchangeTests/KeyBackupTests.swift`, `MessagingTests` (`backupRecordHoldsOnlyTheSealedBytes`) and `AppTests/KeyBackupAppTests.swift`.
+
+- **What's in it:** the identity private key, mailbox ID, address and display name, and every contact with their keys, key history, verification state and block. No messages.
+- **Sealing:** OpenPGP passphrase encryption through GopenPGP: Argon2 S2K (3 passes, 4 lanes, 64 MiB; RFC 9580's choice for memory-limited devices) and AEAD (SEIPD v2), so a wrong passphrase and a changed backup are both refused. The plaintext is padded to a multiple of 4 KiB before sealing. It exists in plaintext only in memory.
+- **Passphrase:** six words from the EFF large wordlist (7,776 words, about 77 bits), or at least 12 characters of the person's own. Surrounding spaces are ignored and Unicode is composed (NFC). It is never stored: not in the Keychain, on disk or in iCloud. If it is lost, the backup can't be opened by anyone.
+- **Record:** type `KeyBackup`, name `key-backup`, in the default zone of the private database, so only the same Apple ID can read it, and a restore needs that Apple ID. Its only field is `backup` (Bytes, the sealed message, at most 900 KB). It is fetched by name, so it needs no index. Each backup overwrites it.
+- **Restore:** onboarding fetches the record; if there is one it offers "Restore my key". The key is wrapped by the new phone's Secure Enclave key, so the fingerprint, mailbox and address are unchanged and contacts see no key change.
+- **Staying current:** the phone keeps the date and a SHA-256 digest of the backup's public parts (a Keychain item, `key-backup.state`). When contacts or keys change, Settings shows "Out of date", and after a new contact or key the app offers to back up. "Back up now" asks for the passphrase and checks it against the backup in iCloud first, so a typo can't change it.
+- **What Apple sees:** one opaque OpenPGP message of a few KB in the person's own private database, and when it changes.
 
 ## Invites
 
@@ -77,6 +90,7 @@ The schema is in `CloudKit/schema.ckdb`, in the format of Apple's `cktool`. Impo
 | `Blob` | `data` | Asset | none |
 | `Invite` | `recipient` | String (32 hex: a mailbox ID) | **QUERYABLE** |
 | | `envelope` | Bytes (an OpenPGP message) | none |
+| `KeyBackup` | `backup` | Bytes (the passphrase-sealed OpenPGP message) | none |
 | `cloudkit.share` | `cloudkit.title`, `cloudkit.type`, `cloudkit.thumbnailImageData` | CloudKit's own type for `CKShare` (the app sets none of these fields) | none |
 
 - `Envelope` and `Blob` get a **QUERYABLE** index on `recordName` (shown as `___recordID`), so they can be browsed in Console. They live in private zones, where only the owner and participants can query.
@@ -116,7 +130,8 @@ TestFlight and App Store builds use the **Production** environment, which has it
 1. Finish the device test plan in Development first, so the schema is final.
 2. Sign in at https://icloud.developer.apple.com/ with an account that can edit Production (the team's Account Holder or Admin).
 3. Select **CloudKit Database**, then choose `iCloud.com.meltemiapps.epistoli` in the container list at the top.
-4. In the Development environment, check **Schema › Record Types**. It should show exactly `Envelope` (fields `envelope`, `envelopeFile`, `sender`), `Blob` (`data`), `Invite` (`envelope`, `recipient`) and **`cloudkit.share`** (`cloudkit.title`, `cloudkit.type`, `cloudkit.thumbnailImageData`).
+4. In the Development environment, check **Schema › Record Types**. It should show exactly `Envelope` (fields `envelope`, `envelopeFile`, `sender`), `Blob` (`data`), `Invite` (`envelope`, `recipient`), **`KeyBackup`** (`backup`) and **`cloudkit.share`** (`cloudkit.title`, `cloudkit.type`, `cloudkit.thumbnailImageData`).
+   - **`KeyBackup` must exist in Development before you deploy.** If it's missing, make one backup from a Debug build (Settings › Your key › Back up now), or add it in Console (Schema › Record Types, plus, `KeyBackup`, then field `backup`, type **Bytes**). Without it in Production, backups from TestFlight and App Store builds fail.
    - **`cloudkit.share` must exist before you deploy.** If it's missing, send one message from a Debug build (device test step 4) to create it, or add it in Console (Schema › Record Types, plus, `cloudkit.share`). Without it, every TestFlight and App Store send fails with "Cannot create new type cloudkit.share in production schema". Delete any stray test types or fields **now**: after the deploy they can't be removed.
 5. Check **Schema › Indexes**:
    - `Invite`: only `recipient` QUERYABLE. **No** index on `recordName`. If one exists, delete it.
@@ -132,8 +147,8 @@ TestFlight and App Store builds use the **Production** environment, which has it
    - World off means someone not signed in to iCloud can't read or query `Invite`s at all.
    - Authenticated has no Write: only the creator can change or delete an `Invite`.
    - `Envelope` and `Blob` live only in private zones, where the CKShare decides access, so their roles don't matter. Leave them as they are.
-7. On the left, select **Deploy Schema Changes…**. Review the pending changes: four record types (including `cloudkit.share`), their fields, the indexes and the security roles. Then click **Deploy**.
-8. Switch the environment selector to **Production** and confirm that the four record types (including `cloudkit.share`), the indexes (still no `recordName` index on `Invite`) and the `Invite` roles are there.
+7. On the left, select **Deploy Schema Changes…**. Review the pending changes: five record types (including `KeyBackup` and `cloudkit.share`), their fields, the indexes and the security roles. Then click **Deploy**.
+8. Switch the environment selector to **Production** and confirm that the five record types (including `KeyBackup` and `cloudkit.share`), the indexes (still no `recordName` index on `Invite`) and the `Invite` roles are there.
 
 ## Device test plan
 
@@ -163,5 +178,11 @@ The **iPhone** is the chat owner and the **iPad** the participant, on **two diff
 | 15 | Sign out of iCloud on the iPad and open the app | iPad | Sending shows "Sign in to iCloud…". Nothing crashes. |
 | 16 | Invite expiry: in Debug on the iPhone, start a chat with a contact who doesn't open the app for 7 days (or set the iPhone's clock forward 8 days and open the app) | iPhone | The device log shows "Deleted 1 invitation(s)". The other phone, opened afterwards, doesn't join the chat. |
 | 17 | Deploy the schema to Production (above), then install a TestFlight build on both and repeat steps 3–8 | both | The same results, in Production. |
+| 18 | iPhone: Settings › Your key › Back up now…; keep the six suggested words; tick "I've written down my passphrase"; Back up now | iPhone | "Backed up". Settings shows the date. Console (iPhone's account, Development, private database, default zone) shows one `KeyBackup` record whose `backup` is unreadable binary. |
+| 19 | iPhone: delete the app, reinstall from Xcode, open it | iPhone | Onboarding shows "A backup of your key was found". A wrong passphrase is refused. The right one restores: Settings shows the **same fingerprint** as before, the iPad is still Verified, and no Invite or contact needs re-adding. |
+| 20 | After 19: iPad sends "Still me?"; iPhone replies | both | Both arrive. The iPad shows **no** key-change banner for the iPhone. |
+| 21 | iPad: open the iPhone owner's contact › Block…; iPhone sends "Blocked?" | both | Nothing arrives on the iPad, no alert. The iPhone shows no error. Unblock; the next message arrives; "Blocked?" never does. |
+| 22 | iPad: chat menu (…) › Report… | iPad | Mail opens with the support address, subject "Report: <name>", their fingerprint and the app version, and "No messages are included". With "Include the last 20 messages" on, the messages are in the body. Don't send it. |
+| 23 | iPhone: Settings › Change passphrase, then Delete backup… | iPhone | The old passphrase no longer opens the backup (Back up now refuses it). After Delete, Console shows no `KeyBackup` record and Settings says "Not backed up". |
 
 Report the results as a table in the checkpoint report: pass/fail per step, with notes.

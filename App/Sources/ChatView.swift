@@ -22,6 +22,8 @@ struct ChatView: View {
     /// Set after "Send anyway": the warning is shown before the first send of each visit to the chat.
     @State private var warnedAboutKeyChange = false
     @State private var preview: URL?
+    @State private var confirmingBlock = false
+    @State private var reporting = false
     @FocusState private var composing: Bool
 
     struct PendingSend: Identifiable {
@@ -33,13 +35,17 @@ struct ChatView: View {
     var body: some View {
         if let conversation = model.conversation(id) {
             let changed = model.keyChangedMembers(of: conversation)
+            let other = conversation.kind == .direct ? conversation.members.first.flatMap(model.contact(address:)) : nil
             VStack(spacing: 0) {
-                ChatHeader(conversation: conversation, title: model.title(of: conversation)) {
+                ChatHeader(conversation: conversation, title: model.title(of: conversation), contact: other) {
                     if conversation.pgp { confirmingPGPOff = true } else { Task { await model.setPGP(true, in: id) } }
                 } openDetails: {
-                    if conversation.kind == .direct, let contact = conversation.members.first.flatMap(model.contact(address:)) {
-                        router.open(.contact(contact.id))
-                    }
+                    if let other { router.open(.contact(other.id)) }
+                } block: {
+                    guard let other else { return }
+                    if other.isBlocked { try? model.setBlocked(other, false) } else { confirmingBlock = true }
+                } report: {
+                    reporting = true
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
@@ -64,15 +70,21 @@ struct ChatView: View {
                     .accessibilityIdentifier("chat.error")
                 }
 
-                Composer(draft: $draft, composing: $composing) {
-                    attaching = true
-                    composing = false
-                } send: {
-                    let text = draft
-                    guarded(changed) { draft = ""; await model.send(text: text, in: id) }
+                if let other, other.isBlocked {
+                    BlockedBar(name: other.displayName) { try? model.setBlocked(other, false) }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
+                } else {
+                    Composer(draft: $draft, composing: $composing) {
+                        attaching = true
+                        composing = false
+                    } send: {
+                        let text = draft
+                        guarded(changed) { draft = ""; await model.send(text: text, in: id) }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
             }
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
@@ -118,6 +130,15 @@ struct ChatView: View {
                     .accessibilityIdentifier("pgp.confirmOff")
             } message: {
                 Text("New messages will be protected in transit (TLS) and by your cloud provider, who could technically read them. Everyone in the chat sees the change.")
+            }
+            .confirmationDialog("Block \(other?.displayName ?? "")?", isPresented: $confirmingBlock, titleVisibility: .visible) {
+                Button("Block", role: .destructive) { if let other { try? model.setBlocked(other, true) } }
+                    .accessibilityIdentifier("chat.confirmBlock")
+            } message: {
+                Text("Their messages and chat invitations will be dropped without telling them. You can unblock them later.")
+            }
+            .sheet(isPresented: $reporting) {
+                ReportSheet(contact: other, conversationID: id)
             }
             .alert(item: $pendingSend) { pending in
                 Alert(title: Text("\(pending.names)'s key changed"),
@@ -181,8 +202,12 @@ private struct ChatHeader: View {
     @Environment(\.dismiss) private var dismiss
     let conversation: Conversation
     let title: String
+    /// The other person in a one-to-one chat.
+    let contact: Contact?
     let togglePGP: () -> Void
     let openDetails: () -> Void
+    let block: () -> Void
+    let report: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -205,6 +230,22 @@ private struct ChatHeader: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("chat.title")
 
+            Menu {
+                if let contact {
+                    Button("View \(contact.displayName)", systemImage: "person.crop.circle", action: openDetails)
+                    Button(contact.isBlocked ? "Unblock \(contact.displayName)" : "Block \(contact.displayName)…",
+                           systemImage: contact.isBlocked ? "hand.raised.slash" : "hand.raised", role: contact.isBlocked ? nil : .destructive,
+                           action: block)
+                }
+                Button("Report…", systemImage: "exclamationmark.bubble", role: .destructive, action: report)
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).frame(width: 40, height: 40)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Chat options")
+            .accessibilityIdentifier("chat.menu")
+
             Button(action: togglePGP) {
                 Label(conversation.pgp ? "PGP on" : "PGP off", systemImage: conversation.pgp ? "lock" : "lock.open")
                     .font(.system(size: 13, weight: .semibold))
@@ -221,6 +262,29 @@ private struct ChatHeader: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .glass(26)
+    }
+}
+
+/// Instead of the composer in a chat with someone blocked.
+private struct BlockedBar: View {
+    let name: String
+    let unblock: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "hand.raised.fill")
+            Text("You blocked \(name). Their messages are dropped.").font(.system(size: 14, weight: .semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Unblock", action: unblock)
+                .font(.system(size: 14, weight: .semibold))
+                .padding(.horizontal, 12).frame(height: 36)
+                .glass(14)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat.unblock")
+        }
+        .padding(12)
+        .glass(22)
+        .accessibilityIdentifier("chat.blocked")
     }
 }
 

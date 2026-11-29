@@ -27,7 +27,7 @@ public enum IdentityError: Error, Equatable, Sendable {
 /// (a software key on the simulator). The private key is never written to the database,
 /// to files, to logs or into any export; "My code" carries only the public key.
 ///
-/// v1 keys are device-only: there is no backup yet (see docs/ROADMAP.md).
+/// The only copy that leaves the device is the passphrase-encrypted key backup (`KeyBackup`).
 public struct IdentityStore: Sendable {
     /// Keychain account holding the wrapped private key.
     public static let keyAccount = "identity-key.wrapped"
@@ -92,6 +92,14 @@ public struct IdentityStore: Sendable {
     public func replaceKey(of identity: Identity) throws -> Identity {
         try save(name: identity.displayName, address: identity.address, mailbox: identity.mailbox,
                  privateKey: SealedCrypto.generateIdentity(name: Self.keyUserID))
+    }
+
+    /// Stores an identity from a key backup, wrapped by this device's Secure Enclave key. The
+    /// fingerprint, mailbox and address stay the same, so contacts see no key change.
+    public func restore(displayName: String, address: TransportAddress, mailbox: MailboxID, privateKey: PGPPrivateKey) throws -> Identity {
+        let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw IdentityError.emptyName }
+        return try save(name: name, address: address, mailbox: mailbox, privateKey: privateKey)
     }
 
     /// Changes the name shown in "My code". The key stays the same.

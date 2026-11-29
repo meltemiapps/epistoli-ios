@@ -172,3 +172,52 @@ func TestLibraryVersion(t *testing.T) {
 		t.Fatalf("unexpected GopenPGP version %s", LibraryVersion())
 	}
 }
+
+func TestPassphraseRoundTripWrongAndTampered(t *testing.T) {
+	secret := []byte("identity key, mailbox and contacts go here")
+	ct, err := EncryptWithPassphrase(secret, []byte("correct horse battery staple"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(ct, secret[:16]) {
+		t.Fatal("plaintext visible in ciphertext")
+	}
+	pt, err := DecryptWithPassphrase(ct, []byte("correct horse battery staple"))
+	if err != nil || !bytes.Equal(pt, secret) {
+		t.Fatalf("round trip failed: %v", err)
+	}
+	if _, err := DecryptWithPassphrase(ct, []byte("wrong horse battery staple")); err == nil {
+		t.Fatal("wrong passphrase accepted")
+	}
+	tampered := append([]byte(nil), ct...)
+	tampered[len(tampered)-20] ^= 0x01
+	if _, err := DecryptWithPassphrase(tampered, []byte("correct horse battery staple")); err == nil {
+		t.Fatal("tampered message accepted")
+	}
+	if _, err := EncryptWithPassphrase(secret, nil); err == nil {
+		t.Fatal("empty passphrase accepted")
+	}
+}
+
+func TestPassphraseUsesArgon2AndAEAD(t *testing.T) {
+	ct, err := EncryptWithPassphrase([]byte("x"), []byte("passphrase"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// First packet: new-format tag 3 (SKESK), version 6, then cipher, AEAD mode, S2K specifier.
+	if ct[0] != 0xC3 {
+		t.Fatalf("first packet is not an SKESK: %x", ct[0])
+	}
+	body := ct[2:]
+	if body[0] != 6 {
+		t.Fatalf("SKESK version %d, want 6", body[0])
+	}
+	// v6 SKESK: version, count, cipher, aead, s2k-count, s2k type (4 = Argon2).
+	if body[5] != 4 {
+		t.Fatalf("S2K type %d, want 4 (Argon2)", body[5])
+	}
+	// Argon2 S2K: type, 16-byte salt, passes, parallelism, encoded memory (2^16 KiB = 64 MiB).
+	if body[6+16] != Argon2Passes || body[6+17] != Argon2Parallelism || body[6+18] != 16 {
+		t.Fatalf("Argon2 parameters %v", body[6+16:6+19])
+	}
+}

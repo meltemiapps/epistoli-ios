@@ -32,6 +32,22 @@ DEFINE SCHEMA
         GRANT READ TO "_world"
     );
 
+    -- KeyBackup: the passphrase-sealed key backup (docs/CLOUDKIT.md, "Key backup"). One record,
+    -- named key-backup, in the default zone of the owner's private database, fetched by name (no
+    -- index). Its only field is the sealed OpenPGP message; roles don't apply in a private database.
+    RECORD TYPE KeyBackup (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        backup          BYTES,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
     -- cloudkit.share: CloudKit's own record type for CKShare. Every chat zone has a zone-wide share,
     -- and Production refuses to create the type on first use ("Cannot create new type cloudkit.share
     -- in production schema"), so it must be in the schema before the Production deploy. Fields as

@@ -24,9 +24,10 @@ struct SettingsView: View {
                     FingerprintView(fingerprint: identity.fingerprint, title: "Your fingerprint")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
-                    Text("Your key exists only on this device. There is no backup yet.")
+                    Text("Your key is kept on this device. A backup is encrypted with your passphrase before it goes to your own iCloud; without the passphrase nobody can open it.")
                         .font(.system(size: 12)).opacity(0.88)
                 }
+                BackupCard()
             }
 
             #if DEBUG
@@ -67,6 +68,72 @@ struct SettingsView: View {
         let version = Brand.string(for: "CFBundleShortVersionString")
         let build = Brand.string(for: "CFBundleVersion")
         return "\(version) (\(build))"
+    }
+}
+
+/// Settings › Your key › Backup: status, Back up now, Change passphrase, Delete backup.
+struct BackupCard: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Router.self) private var router
+    @State private var confirmingDelete = false
+    @State private var working = false
+    @State private var message: String?
+
+    private var status: (text: String, warning: Bool) {
+        switch model.backupStatus {
+        case .none: ("Not backed up", true)
+        case .upToDate(let date): ("Backed up \(date.formatted(date: .abbreviated, time: .shortened))", false)
+        case .outOfDate(let date): ("Out of date: contacts changed since \(date.formatted(date: .abbreviated, time: .shortened))", true)
+        }
+    }
+
+    var body: some View {
+        Card(spacing: 10) {
+            Text("Backup").font(.system(size: 16, weight: .semibold))
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: status.warning ? "exclamationmark.triangle.fill" : "checkmark.icloud.fill")
+                    .foregroundStyle(status.warning ? Color.warning : .white)
+                Text(status.text).font(.system(size: 15, weight: .semibold))
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("settings.backup.status")
+
+            if model.backupStatus == .none {
+                Button("Back up now…") { router.open(.keyBackup(.create)) }
+                    .buttonStyle(AccentButtonStyle(height: 46))
+                    .accessibilityIdentifier("settings.backup.create")
+            } else {
+                Button("Back up now") { router.open(.keyBackup(.update)) }
+                    .buttonStyle(AccentButtonStyle(height: 46))
+                    .accessibilityIdentifier("settings.backup.update")
+                Button("Change passphrase") { router.open(.keyBackup(.changePassphrase)) }
+                    .buttonStyle(SoftButtonStyle())
+                    .accessibilityIdentifier("settings.backup.change")
+                Button("Delete backup…") { confirmingDelete = true }
+                    .buttonStyle(DestructiveButtonStyle())
+                    .disabled(working)
+                    .accessibilityIdentifier("settings.backup.delete")
+            }
+            if let message { Text(message).font(.system(size: 13, weight: .semibold)) }
+            Text("The backup holds your key, name and contacts with their keys, not your messages. A new or reset phone signed in to the same iCloud account can restore it with your passphrase.")
+                .font(.system(size: 12)).opacity(0.88)
+        }
+        .confirmationDialog("Delete your backup?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Delete backup", role: .destructive) {
+                working = true
+                Task {
+                    defer { working = false }
+                    do {
+                        try await model.deleteBackup()
+                        message = "Backup deleted from your iCloud."
+                    } catch {
+                        message = AppModel.describe(backupError: error)
+                    }
+                }
+            }
+        } message: {
+            Text("It's removed from your iCloud. Your key stays on this phone, but a new phone will get a new key unless you back up again.")
+        }
     }
 }
 

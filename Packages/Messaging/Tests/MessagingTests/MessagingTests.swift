@@ -319,3 +319,40 @@ private func contains(_ haystack: Data, _ needle: String) -> Bool {
 private func scannerFinds(_ identity: Identity, in data: Data) -> Bool {
     !PrivateKeyLeakScanner(privateKey: identity.privateKey, publicKey: identity.publicKey).encodingsFound(in: data).isEmpty
 }
+
+@Suite struct BlockingTests {
+    @Test func messagesFromABlockedContactAreDroppedSilently() async throws {
+        let (maria, nikos, root) = try pair()
+        let chat = try maria.chat(with: nikos)
+        try nikos.contacts.setBlocked(try nikos.contact(maria).id, true)
+
+        try await maria.messenger.send(text: "Are you there?", in: chat.id)
+        let report = try await nikos.messenger.receive()
+        #expect(report.blocked == 1 && report.received == 0 && report.rejected == 0)
+        #expect(try nikos.store.conversation(chat.id) == nil)
+        #expect(try await nikos.transport.inbox().isEmpty, "dropped, not left waiting")
+        // Nothing comes back to Maria: she can't tell she was blocked.
+        #expect(try await maria.messenger.receive() == ReceiveReport())
+        #expect(try transportFiles(root).isEmpty)
+
+        // Unblocking lets new messages through; the dropped one is gone for good.
+        try nikos.contacts.setBlocked(try nikos.contact(maria).id, false)
+        try await maria.messenger.send(text: "Hello again", in: chat.id)
+        #expect(try await nikos.messenger.receive().received == 1)
+        #expect(try nikos.texts(in: chat.id) == ["Hello again"])
+    }
+
+    @Test func aBlockedMembersGroupMessagesAreDropped() async throws {
+        let root = try sharedFolder()
+        let maria = try Phone("Μαρία", root: root), nikos = try Phone("Νίκος", root: root), eleni = try Phone("Ελένη", root: root)
+        for (a, b) in [(maria, nikos), (maria, eleni), (nikos, eleni)] { try a.add(b, scanned: true); try b.add(a, scanned: true) }
+        let group = try maria.messenger.createGroup(title: "Οικογένεια", members: [try maria.contact(nikos), try maria.contact(eleni)])
+        try await maria.messenger.send(text: "Dinner at 8", in: group.id)
+        try await eleni.messenger.receive()
+        try eleni.contacts.setBlocked(try eleni.contact(nikos).id, true)
+        try await nikos.messenger.receive()
+        try await nikos.messenger.send(text: "I'll bring bread", in: group.id)
+        #expect(try await eleni.messenger.receive().blocked == 1)
+        #expect(try eleni.texts(in: group.id) == ["Dinner at 8"])
+    }
+}

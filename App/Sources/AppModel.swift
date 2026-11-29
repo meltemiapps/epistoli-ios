@@ -22,6 +22,11 @@ final class AppModel {
     private(set) var revision = 0
     /// The last send that failed, shown in the chat.
     var sendError: String?
+    /// Onboarding: a sealed key backup exists for this account (see `lookForBackup`).
+    fileprivate(set) var foundBackup: Data?
+    fileprivate(set) var backupStatus: KeyBackupLedger.Status = .none
+    /// Ask "Back up now?" (after a new contact or key).
+    var offerBackup = false
     private let env: AppEnvironment?
     private var messenger: Messenger?
     private var receiving: Task<Void, Never>?
@@ -45,6 +50,7 @@ final class AppModel {
         self.contacts = contacts
         self.phase = phase
         makeMessenger()
+        refreshBackupStatus()
     }
 
     private func makeMessenger() {
@@ -125,6 +131,7 @@ final class AppModel {
             try env.contacts.rename(result.contact.id, to: name)
         }
         try reloadContacts()
+        contactsChanged(prompt: result.outcome != .unchanged)
         // A new or changed key may make set-aside messages readable.
         if let messenger { Task.detached { try? await messenger.retryRejected() } }
         return contacts.first { $0.id == result.contact.id } ?? result.contact
@@ -133,6 +140,15 @@ final class AppModel {
     func rename(_ contact: Contact, to name: String) throws {
         try env?.contacts.rename(contact.id, to: name)
         try reloadContacts()
+        contactsChanged(prompt: false)
+    }
+
+    /// Blocks or unblocks: a blocked contact's messages and invitations are dropped without
+    /// telling them. Their key, history and chats stay.
+    func setBlocked(_ contact: Contact, _ blocked: Bool) throws {
+        try env?.contacts.setBlocked(contact.id, blocked)
+        try reloadContacts()
+        contactsChanged(prompt: false)
     }
 
     /// Removes the contact and the one-to-one chat with them. Groups they're in stay.
@@ -142,9 +158,16 @@ final class AppModel {
         try env.contacts.delete(contact.id)
         try reloadContacts()
         reloadConversations()
+        contactsChanged(prompt: false)
     }
 
     func contact(id: UUID) -> Contact? { contacts.first { $0.id == id } }
+
+    /// The one-to-one chat with `contact`, if it exists already.
+    func directChatID(with contact: Contact) -> ConversationID? {
+        guard let identity, let id = ConversationID.direct(identity.address, contact.address) else { return nil }
+        return conversation(id) == nil ? nil : id
+    }
 
     func contact(address: TransportAddress) -> Contact? { contacts.first { $0.address == address } }
 
@@ -175,6 +198,7 @@ final class AppModel {
         if let report, report.received > 0 || report.joined > 0 {
             try? reloadContacts()   // a group can introduce new members
             reloadConversations()
+            refreshBackupStatus()
         }
     }
 
@@ -269,6 +293,103 @@ final class AppModel {
             case .noMailbox: "Add everyone in this chat by their code first: scan it in person, or paste it."
             default: "Couldn't send: \(error.localizedDescription)"
             }
+        }
+    }
+}
+
+// MARK: Key backup
+
+extension AppModel {
+    /// The backup as it would be made now, or `nil` before onboarding.
+    private func currentBackupContents() throws -> KeyBackupContents? {
+        guard let env, let identity else { return nil }
+        return KeyBackupContents(identity: identity, contacts: try env.contacts.all())
+    }
+
+    func refreshBackupStatus() {
+        guard let env, let contents = try? currentBackupContents() else { backupStatus = .none; return }
+        backupStatus = env.ledger.status(of: contents)
+    }
+
+    /// After contacts change: update the status, and after a new contact or key, offer to back up
+    /// (each time when a backup exists; once ever when there is none yet).
+    fileprivate func contactsChanged(prompt: Bool) {
+        refreshBackupStatus()
+        guard prompt else { return }
+        switch backupStatus {
+        case .outOfDate: offerBackup = true
+        case .none:
+            if !UserDefaults.standard.bool(forKey: "backup.offeredOnce") {
+                UserDefaults.standard.set(true, forKey: "backup.offeredOnce")
+                offerBackup = true
+            }
+        case .upToDate: break
+        }
+    }
+
+    /// Onboarding: looks for a backup made with this iCloud account (or, on simulators, in the
+    /// shared loopback folder).
+    func lookForBackup() async {
+        guard let env, identity == nil else { return }
+        let store = env.backups
+        foundBackup = await Task.detached { try? await store.fetch() }.value
+    }
+
+    /// Restores the found backup: same key, mailbox, address and contacts as the old phone. The
+    /// key is wrapped by this phone's Secure Enclave key. Argon2 takes about a second.
+    func restoreBackup(passphrase: String) async throws {
+        guard let env, let sealed = foundBackup else { throw KeyBackupError.noBackup }
+        let contents = try await Task.detached { try KeyBackup.open(sealed, passphrase: passphrase) }.value
+        identity = try KeyBackup.restore(contents, identities: env.identities, contacts: env.contacts)
+        try reloadContacts()
+        if let restored = try currentBackupContents() { try env.ledger.record(restored) }
+        foundBackup = nil
+        refreshBackupStatus()
+        phase = .ready
+        makeMessenger()
+        startReceiving()
+    }
+
+    func skipRestore() { foundBackup = nil }
+
+    /// Seals the identity and contacts with `passphrase` and replaces the backup in iCloud.
+    /// - Parameter checkingExisting: "Back up now" with the existing passphrase: it must open the
+    ///   backup already in iCloud, so a typo can't silently change the passphrase.
+    func backUp(passphrase: String, checkingExisting: Bool) async throws {
+        guard let env, let contents = try currentBackupContents() else { return }
+        let store = env.backups
+        try await Task.detached {
+            if checkingExisting {
+                guard let existing = try await store.fetch() else { throw KeyBackupError.noBackup }
+                _ = try KeyBackup.open(existing, passphrase: passphrase)
+            }
+            try await store.save(try KeyBackup.seal(contents, passphrase: passphrase))
+        }.value
+        try env.ledger.record(contents)
+        offerBackup = false
+        refreshBackupStatus()
+    }
+
+    func deleteBackup() async throws {
+        guard let env else { return }
+        let store = env.backups
+        try await Task.detached { try await store.delete() }.value
+        try env.ledger.clear()
+        refreshBackupStatus()
+    }
+
+    static func describe(backupError error: any Error) -> String {
+        switch error as? KeyBackupError {
+        case .wrongPassphraseOrDamaged: "That passphrase doesn't open the backup. Check it word by word, including spaces."
+        case .passphraseTooShort: "Use at least \(Passphrase.minimumLength) characters, or the six suggested words."
+        case .unsupportedVersion: "This backup was made by a newer version. Update the app from the App Store, then try again."
+        case .damaged: "The backup is damaged and can't be restored."
+        case .tooLarge: "The backup is too large to store in iCloud."
+        case .noBackup: "There's no backup in your iCloud yet."
+        case nil:
+            (error as? TransportError) == .accountUnavailable
+                ? "Sign in to iCloud in the Settings app first: the backup is kept in your own iCloud."
+                : "Couldn't reach iCloud: \(error.localizedDescription)"
         }
     }
 }

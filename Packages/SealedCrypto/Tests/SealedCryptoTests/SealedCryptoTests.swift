@@ -105,4 +105,20 @@ import Testing
     @Test func libraryVersionIsPinned() {
         #expect(SealedCrypto.libraryVersion == "3.5.2")
     }
+
+    @Test func passphraseRoundTripWrongPassphraseAndTampering() throws {
+        let secret = Data("Γεια σου: an identity key and contacts".utf8)
+        let sealed = try SealedCrypto.encrypt(secret, passphrase: "orbit-velvet-candle-ripple-meadow-tonic")
+        #expect(sealed.range(of: Data("identity key".utf8)) == nil)
+        #expect(try SealedCrypto.decrypt(sealed, passphrase: "orbit-velvet-candle-ripple-meadow-tonic") == secret)
+        #expect(throws: SealedCryptoError.self) { try SealedCrypto.decrypt(sealed, passphrase: "orbit-velvet-candle-ripple-meadow-tonik") }
+        var tampered = sealed
+        tampered[tampered.count - 20] ^= 0x01
+        #expect(throws: SealedCryptoError.self) { try SealedCrypto.decrypt(tampered, passphrase: "orbit-velvet-candle-ripple-meadow-tonic") }
+        do {
+            _ = try SealedCrypto.decrypt(sealed, passphrase: "wrong")
+        } catch let error as SealedCryptoError {
+            guard case .passphraseRejected = error else { Issue.record("unexpected \(error)"); return }
+        }
+    }
 }

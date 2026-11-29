@@ -12,15 +12,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ProtonMail/go-crypto/openpgp/s2k"
 	"github.com/ProtonMail/gopenpgp/v3/constants"
 	"github.com/ProtonMail/gopenpgp/v3/crypto"
+	"github.com/ProtonMail/gopenpgp/v3/profile"
 )
 
 // Error message prefixes the Swift side matches on. Keep them stable.
 const (
-	ErrPrefixSignature = "pgpbridge: signature"
-	ErrPrefixDecrypt   = "pgpbridge: decrypt"
-	ErrPrefixKey       = "pgpbridge: key"
+	ErrPrefixSignature  = "pgpbridge: signature"
+	ErrPrefixDecrypt    = "pgpbridge: decrypt"
+	ErrPrefixKey        = "pgpbridge: key"
+	ErrPrefixPassphrase = "pgpbridge: passphrase"
 )
 
 // Default profile: EdDSA + Curve25519 (v4 keys), the most widely implemented modern choice.
@@ -230,6 +233,59 @@ func VerifyDetached(data []byte, signature []byte, verificationKey []byte) error
 		return fmt.Errorf(ErrPrefixSignature+": %v", sigErr)
 	}
 	return nil
+}
+
+// Passphrase encryption (key backup). RFC 9580 profile: AEAD (SEIPD v2) and Argon2 S2K with
+// explicit parameters: 3 passes, 4 lanes, 64 MiB, RFC 9580's second recommended option, for
+// memory-constrained devices (the first option needs 2 GiB).
+const (
+	Argon2Passes      = 3
+	Argon2Parallelism = 4
+	Argon2MemoryKiB   = 64 * 1024
+)
+
+var passphrasePGP = func() *crypto.PGPHandle {
+	p := profile.RFC9580()
+	p.S2kEncryption = &s2k.Config{
+		S2KMode: s2k.Argon2S2K,
+		Argon2Config: &s2k.Argon2Config{
+			NumberOfPasses:      Argon2Passes,
+			DegreeOfParallelism: Argon2Parallelism,
+			Memory:              Argon2MemoryKiB,
+		},
+	}
+	return crypto.PGPWithProfile(p)
+}()
+
+// EncryptWithPassphrase encrypts plaintext with a passphrase only (no keys, no signature).
+// The result is a binary OpenPGP message: a v6 SKESK (Argon2) and a SEIPD v2 (AEAD) packet.
+func EncryptWithPassphrase(plaintext []byte, passphrase []byte) ([]byte, error) {
+	if len(passphrase) == 0 {
+		return nil, fmt.Errorf(ErrPrefixPassphrase + ": empty passphrase")
+	}
+	enc, err := passphrasePGP.Encryption().Password(passphrase).New()
+	if err != nil {
+		return nil, err
+	}
+	msg, err := enc.Encrypt(plaintext)
+	if err != nil {
+		return nil, err
+	}
+	return msg.Bytes(), nil
+}
+
+// DecryptWithPassphrase decrypts a message made by EncryptWithPassphrase. A wrong passphrase or a
+// modified message is an error with ErrPrefixPassphrase; no plaintext is returned in either case.
+func DecryptWithPassphrase(ciphertext []byte, passphrase []byte) ([]byte, error) {
+	dec, err := passphrasePGP.Decryption().Password(passphrase).New()
+	if err != nil {
+		return nil, err
+	}
+	res, err := dec.Decrypt(ciphertext, crypto.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf(ErrPrefixPassphrase+": %v", err)
+	}
+	return res.Bytes(), nil
 }
 
 // LibraryVersion reports the GopenPGP version compiled in.
