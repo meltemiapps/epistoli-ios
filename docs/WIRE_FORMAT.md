@@ -122,8 +122,11 @@ Messages are shown sorted by `(lamport, sender address, id)`. Every phone sorts 
 ## Invitations
 
 A transport that keeps each conversation in a shared place (CloudKit: a zone with a CKShare) tells new members where it is with an `Invitation`.
-- **Fields:** `{v: 1, from, conversation, link}`, sent as a `pgp` envelope encrypted to that member alone and signed by the sender.
-- **Checks on receipt:** the envelope must be `pgp` and from a contact, signed with their current key, and `from` must match. A direct conversation must be between the sender and us.
+- **Fields:** `{v: 1, from, conversation, link}`.
+- **Sealed form:** a bare OpenPGP message, encrypted to that member alone and signed by the sender, always, even in a chat with PGP off. There is no envelope around it, so nothing outside the encryption names the sender. At most 64 KiB.
+- **Filed under** the recipient's mailbox ID from their contact code (`docs/CONTACT_CODE.md`).
+- **Checks on receipt:** it must decrypt with our key and verify against one of our contacts' current keys (each is tried). If none verifies, it waits, in case we add the sender later. It must have `v` 1, `from` equal to that contact, and a direct conversation must be between the sender and us.
+- **Lifetime:** 7 days. Older invitations are ignored, and one still waiting after 7 days is dropped.
 - **Joining** gives access to ciphertext only. Every message in the conversation is still checked as above.
 - **On loopback** invitations aren't needed: every mailbox is reachable.
 

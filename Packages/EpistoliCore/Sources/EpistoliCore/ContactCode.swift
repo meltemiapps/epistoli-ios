@@ -2,11 +2,13 @@ import Foundation
 
 /// The contents of a "My code" QR code: what someone needs to add you as a contact.
 ///
-/// It holds a public key, never a private key. The key itself is checked (parsed, private keys
+/// It holds a public key, never a private key, and the person's random mailbox ID (where invitations
+/// to new chats are left for them, docs/CLOUDKIT.md). The key itself is checked (parsed, private keys
 /// rejected, fingerprint compared) by the KeyExchange package; this type only handles the encoding.
 /// Format: docs/CONTACT_CODE.md.
 public struct ContactCode: Equatable, Sendable {
-    public static let version: UInt8 = 1
+    /// Version 2 added the mailbox ID. Version 1 codes came only from pre-release builds.
+    public static let version: UInt8 = 2
     /// Marks the text as a contact code. Upper case so it stays in the QR alphanumeric set.
     public static let prefix = "KEY:"
     /// Ends the text, so trimming a trailing space (a valid Base45 character) is detectable.
@@ -18,6 +20,10 @@ public struct ContactCode: Equatable, Sendable {
 
     /// OpenPGP v4 fingerprint, 20 bytes.
     public let fingerprint: Data
+    /// A random 128-bit ID, known only to people who have this code. Invitations to new chats are
+    /// filed under it in the public CloudKit database. It is never derived from a name, an email
+    /// address, an Apple ID or the key.
+    public let mailbox: MailboxID
     /// Where messages for this person go (see `TransportAddress`).
     public let address: TransportAddress
     /// The name the person chose to show. Shown as a suggestion; the scanner can rename the contact.
@@ -32,8 +38,9 @@ public struct ContactCode: Equatable, Sendable {
         case tooLong
     }
 
-    public init(fingerprint: Data, address: TransportAddress, displayName: String, publicKey: Data) {
+    public init(fingerprint: Data, mailbox: MailboxID, address: TransportAddress, displayName: String, publicKey: Data) {
         self.fingerprint = fingerprint
+        self.mailbox = mailbox
         self.address = address
         self.displayName = displayName
         self.publicKey = publicKey
@@ -41,7 +48,7 @@ public struct ContactCode: Equatable, Sendable {
 
     // MARK: Binary form
 
-    /// version (1) | fingerprint (20) | address length (1) | address | name length (1) | name |
+    /// version (1) | fingerprint (20) | mailbox (16) | address length (1) | address | name length (1) | name |
     /// key length (2, big-endian) | key. Lengths are in bytes; strings are UTF-8.
     public func binary() throws(DecodingError) -> Data {
         let address = Data(self.address.rawValue.utf8)
@@ -50,6 +57,7 @@ public struct ContactCode: Equatable, Sendable {
         guard address.count <= Self.maxAddressBytes, publicKey.count <= Self.maxPublicKeyBytes else { throw .tooLong }
         var out = Data([Self.version])
         out.append(fingerprint)
+        out.append(mailbox.bytes)
         out.append(UInt8(address.count)); out.append(address)
         out.append(UInt8(name.count)); out.append(name)
         out.append(UInt8(publicKey.count >> 8)); out.append(UInt8(publicKey.count & 0xFF)); out.append(publicKey)
@@ -61,6 +69,7 @@ public struct ContactCode: Equatable, Sendable {
         let version = try reader.byte()
         guard version == Self.version else { throw .unsupportedVersion(version) }
         let fingerprint = try reader.take(20)
+        let mailbox = MailboxID(bytes: Data(try reader.take(MailboxID.byteCount)))!
         let addressLength = Int(try reader.byte())
         guard addressLength <= Self.maxAddressBytes else { throw .tooLong }
         guard let addressString = String(bytes: try reader.take(addressLength), encoding: .utf8),
@@ -72,7 +81,7 @@ public struct ContactCode: Equatable, Sendable {
         guard keyLength > 0, keyLength <= Self.maxPublicKeyBytes else { throw .malformed }
         let key = try reader.take(keyLength)
         guard reader.isAtEnd else { throw .malformed }
-        self.init(fingerprint: Data(fingerprint), address: address, displayName: name, publicKey: Data(key))
+        self.init(fingerprint: Data(fingerprint), mailbox: mailbox, address: address, displayName: name, publicKey: Data(key))
     }
 
     // MARK: Text form (what the QR code and a copied code contain)
@@ -121,6 +130,52 @@ public struct ContactCode: Equatable, Sendable {
             defer { index += n }
             return bytes[index..<index + n]
         }
+    }
+}
+
+/// A random 128-bit mailbox ID (docs/CONTACT_CODE.md). Travels only inside the contact code.
+public struct MailboxID: Hashable, Sendable, Codable, CustomStringConvertible {
+    public static let byteCount = 16
+    public let bytes: Data
+
+    public init?(bytes: Data) {
+        guard bytes.count == Self.byteCount else { return nil }
+        self.bytes = Data(bytes)
+    }
+
+    /// 32 lowercase hex digits, as stored in `Invite.recipient`.
+    public init?(hex: String) {
+        guard hex.count == 2 * Self.byteCount, hex.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else { return nil }
+        var out = Data(capacity: Self.byteCount)
+        var index = hex.startIndex
+        while index < hex.endIndex {
+            let next = hex.index(index, offsetBy: 2)
+            out.append(UInt8(hex[index..<next], radix: 16)!)
+            index = next
+        }
+        self.bytes = out
+    }
+
+    /// A new random ID from the system's cryptographically secure generator.
+    public static func random() -> MailboxID {
+        var generator = SystemRandomNumberGenerator()
+        return MailboxID(bytes: Data((0..<byteCount).map { _ in UInt8.random(in: .min ... .max, using: &generator) }))!
+    }
+
+    public var hex: String { bytes.map { String(format: "%02x", $0) }.joined() }
+    public var description: String { hex }
+
+    public init(from decoder: any Decoder) throws {
+        let hex = try decoder.singleValueContainer().decode(String.self)
+        guard let id = MailboxID(hex: hex) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "bad mailbox ID"))
+        }
+        self = id
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(hex)
     }
 }
 

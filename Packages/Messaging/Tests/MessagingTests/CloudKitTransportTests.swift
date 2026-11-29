@@ -32,15 +32,25 @@ private final class CloudPhone {
         contacts = ContactStore(db: db)
         store = ConversationStore(db: db)
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("ck-state-\(UUID().uuidString)", isDirectory: true)
-        transport = try CloudKitTransport(database: MockCloudDatabase(cloud: cloud, user: user), me: identity.address, folder: folder)
-        messenger = Messenger(identity: identity, contacts: contacts, store: store, transport: transport)
+        transport = try Self.transport(cloud: cloud, user: user, identity: identity, folder: folder)
+        let clock = cloud.clock
+        messenger = Messenger(identity: identity, contacts: contacts, store: store, transport: transport, now: { clock.now })
+    }
+
+    private static func transport(cloud: MockCloud, user: String, identity: Identity, folder: URL) throws -> CloudKitTransport {
+        let clock = cloud.clock
+        return try CloudKitTransport(database: MockCloudDatabase(cloud: cloud, user: user), me: identity.address, mailbox: identity.mailbox,
+                                     folder: folder, now: { clock.now }, cleanupInterval: 0)
     }
 
     /// The app relaunched: a new transport reading the same local state.
     func relaunch() throws {
-        transport = try CloudKitTransport(database: MockCloudDatabase(cloud: cloud, user: user), me: identity.address, folder: folder)
-        messenger = Messenger(identity: identity, contacts: contacts, store: store, transport: transport)
+        transport = try Self.transport(cloud: cloud, user: user, identity: identity, folder: folder)
+        let clock = cloud.clock
+        messenger = Messenger(identity: identity, contacts: contacts, store: store, transport: transport, now: { clock.now })
     }
+
+    var database: MockCloudDatabase { MockCloudDatabase(cloud: cloud, user: user) }
 
     @discardableResult
     func add(_ other: CloudPhone, scanned: Bool = true) throws -> Contact {
@@ -83,8 +93,6 @@ private func contains(_ haystack: Data, _ needle: String) -> Bool { haystack.ran
         let chat = ConversationID.direct(address!, CloudKitTransport.address(forUser: "_ffff")!)!
         let zone = CloudKitTransport.zoneName(for: chat)
         #expect(zone.hasPrefix("c-") && zone.count == 34 && !zone.contains("0123abcd"))
-        #expect(CloudKitTransport.inviteKey(for: address!).count == 64)
-        #expect(!CloudKitTransport.inviteKey(for: address!).contains("0123abcd"))
     }
 
     @Test func firstMessageSharesTheChatAndArrives() async throws {
@@ -148,9 +156,9 @@ private func contains(_ haystack: Data, _ needle: String) -> Bool { haystack.ran
                 #expect(!contains(data, secret), "\(secret) is readable in iCloud")
             }
         }
-        // The invitation is filed under a hash, not Nikos's address.
+        // The invitation is filed under Nikos's mailbox ID from his code, not his address.
         let invite = try #require(await cloud.publicRecords.first)
-        #expect(invite.strings == ["recipient": CloudKitTransport.inviteKey(for: nikos.identity.address)])
+        #expect(invite.strings == ["recipient": nikos.identity.mailbox.hex])
     }
 
     @Test func groupSharedWithEveryMember() async throws {
@@ -183,9 +191,9 @@ private func contains(_ haystack: Data, _ needle: String) -> Bool { haystack.ran
         let forged = Invitation(from: eleni.identity.address, conversation: chat, link: "https://www.icloud.com/share/evil")
         let body = try SealedCrypto.encrypt(forged.encoded(), to: [try PGPPublicKey(data: try eleni.contact(nikos).currentKey.publicKey)],
                                             signedBy: eleni.identity.privateKey)
-        await cloud.savePublic(CloudRecord(type: "Invite", name: UUID().uuidString.lowercased(),
-                                           strings: ["recipient": CloudKitTransport.inviteKey(for: nikos.identity.address)],
-                                           bytes: ["envelope": try Envelope(id: UUID(), from: eleni.identity.address, mode: .pgp, body: body).encoded()]))
+        let mailbox = try #require(try eleni.contact(nikos).mailbox)
+        try await eleni.database.savePublic(CloudRecord(type: "Invite", name: UUID().uuidString.lowercased(),
+                                                        strings: ["recipient": mailbox.hex], bytes: ["envelope": body]))
         report = try await nikos.messenger.receive()
         #expect(report.rejected == 1 && report.joined == 0)
 
@@ -222,6 +230,127 @@ private func contains(_ haystack: Data, _ needle: String) -> Bool { haystack.ran
         let report = try await nikos.messenger.receive()
         #expect(report.received == 1 && report.joined == 0)
         #expect(try nikos.texts(in: chat) == ["One", "Two"])
+    }
+
+    // MARK: Invites in the public database
+
+    /// Every Invite holds exactly the recipient's mailbox ID and an OpenPGP message encrypted to
+    /// them, even in a chat with PGP off: no text, name, address, user, fingerprint, chat or link.
+    @Test func inviteHoldsNoPlaintextOrIdentifier() async throws {
+        let (cloud, phones) = try family([("Μαρία", "_aaaa1111"), ("Νίκος", "_bbbb2222"), ("Ελένη", "_cccc3333")])
+        let (maria, nikos, eleni) = (phones[0], phones[1], phones[2])
+        try maria.add(nikos); try maria.add(eleni); try nikos.add(maria); try eleni.add(maria)
+        // A direct chat with PGP on, and a group with PGP turned off before its first message.
+        try await maria.messenger.send(text: "Dinner on Sunday?", in: try maria.chat(with: nikos))
+        let group = try maria.messenger.createGroup(title: "Οικογένεια", members: [try maria.contact(nikos), try maria.contact(eleni)]).id
+        try await maria.messenger.setPGP(false, in: group)
+        try await maria.messenger.send(text: "TLS only", in: group)
+
+        let invites = await cloud.publicRecords
+        #expect(invites.count == 3)
+        let forbidden = [maria, nikos, eleni].flatMap { p in
+            [p.identity.address.rawValue, p.user, String(p.user.dropFirst()), p.identity.displayName, p.identity.fingerprint.hex,
+             p.identity.fingerprint.hex.suffix(16).description]
+        } + ["Dinner on Sunday", "TLS only", "Οικογένεια", "icloud.com", "share", group.rawValue, "conversation", "\"from\""]
+        // (Only strings of 4+ bytes: shorter ones turn up by chance in random ciphertext.)
+        for invite in invites {
+            #expect(invite.type == "Invite" && UUID(uuidString: invite.name) != nil)
+            #expect(Set(invite.strings.keys) == ["recipient"] && Set(invite.bytes.keys) == ["envelope"] && invite.assets.isEmpty)
+            #expect([nikos, eleni].map(\.identity.mailbox.hex).contains(invite.strings["recipient"]!))
+            let sealed = try #require(invite.bytes["envelope"])
+            // An OpenPGP message: starts with a public-key encrypted session key packet (tag 1).
+            #expect(sealed.first == 0xC1)
+            #expect((try? Envelope.decode(sealed)) == nil)
+            for text in forbidden {
+                #expect(!contains(sealed, text), "\(text) is readable in an Invite")
+                #expect(!contains(Data(invite.name.utf8), text))
+            }
+        }
+        // Still only openable by the right person, and signed by Maria.
+        #expect(try await eleni.messenger.receive().joined == 1)
+        #expect(try eleni.texts(in: group) == ["TLS only"])
+    }
+
+    @Test func listingInvitesWithoutAMailboxIDReturnsNothing() async throws {
+        let (cloud, maria, nikos) = try pair()
+        try await maria.messenger.send(text: "Hi", in: try maria.chat(with: nikos))
+        #expect(await cloud.publicRecords.count == 1)
+        let stranger = MockCloudDatabase(cloud: cloud, user: "_ffff9999")
+        // No recordName index: the public database can't be listed, signed in or not.
+        await #expect(throws: MockCloud.Failure.notQueryable) { try await cloud.listPublic(type: "Invite", user: stranger.user) }
+        // Only `recipient` is queryable, and only by its exact value.
+        await #expect(throws: MockCloud.Failure.notQueryable) {
+            try await stranger.queryPublic(type: "Invite", field: "envelope", equals: "")
+        }
+        for guess in ["", nikos.identity.address.rawValue, nikos.user, nikos.identity.displayName, nikos.identity.fingerprint.hex,
+                      MailboxID.random().hex, String(nikos.identity.mailbox.hex.prefix(31))] {
+            #expect(try await stranger.queryPublic(type: "Invite", field: "recipient", equals: guess).isEmpty)
+        }
+        // No World access: someone not signed in can't even query with the right ID.
+        await #expect(throws: MockCloud.Failure.notPermitted) {
+            try await cloud.queryPublic(type: "Invite", field: "recipient", value: nikos.identity.mailbox.hex, user: nil)
+        }
+        // The stranger's own (empty) mailbox shows nothing, and their transport finds nothing.
+        let strangerPhone = try CloudPhone("Stranger", user: "_ffff9999", cloud: cloud)
+        #expect(try await strangerPhone.messenger.receive() == ReceiveReport())
+    }
+
+    @Test func senderDeletesTheInviteOnceItIsAccepted() async throws {
+        let (cloud, maria, nikos) = try pair()
+        let chat = try maria.chat(with: nikos)
+        try await maria.messenger.send(text: "Hi", in: chat)
+        try await maria.messenger.receive()
+        #expect(await cloud.publicRecords.count == 1)            // not accepted yet: kept
+        #expect(try await nikos.messenger.receive().joined == 1)
+        // Only the creator may delete: Nikos can't, Maria does on her next fetch.
+        let name = try #require(await cloud.publicRecords.first?.name)
+        await #expect(throws: MockCloud.Failure.notPermitted) { try await nikos.database.deletePublic([name]) }
+        try await maria.messenger.receive()
+        #expect(await cloud.publicRecords.isEmpty)
+        try await maria.messenger.send(text: "Still here", in: chat)
+        #expect(try await nikos.messenger.receive().received == 1)
+    }
+
+    @Test func expiredInvitesAreIgnoredAndDeleted() async throws {
+        let (cloud, maria, nikos) = try pair()
+        let chat = try maria.chat(with: nikos)
+        try await maria.messenger.send(text: "Hi", in: chat)
+        cloud.clock.advance(days: 7.1)
+        // Older than 7 days: Nikos ignores it, and Maria deletes it on her next fetch.
+        #expect(try await nikos.messenger.receive() == ReceiveReport())
+        #expect(try nikos.texts(in: chat).isEmpty)
+        try await maria.messenger.receive()
+        #expect(await cloud.publicRecords.isEmpty)
+
+        // One from someone we haven't added waits in the spool, and is dropped after 7 days too.
+        let (cloud2, phones) = try family([("Maria", "_m1"), ("Nikos", "_n2")])
+        let (maria2, nikos2) = (phones[0], phones[1])
+        try maria2.add(nikos2)
+        try await maria2.messenger.send(text: "Hi", in: try maria2.chat(with: nikos2))
+        #expect(try await nikos2.messenger.receive().waiting == 1)
+        cloud2.clock.advance(days: 8)
+        try nikos2.add(maria2)
+        #expect(try await nikos2.messenger.receive() == ReceiveReport())
+    }
+
+    @Test func aContactWithoutAMailboxIDCantBeInvited() async throws {
+        let (cloud, phones) = try family([("Maria", "_m1"), ("Nikos", "_n2")])
+        let (maria, nikos) = (phones[0], phones[1])
+        // Nikos known only by key, as a group introduction would add him: no mailbox ID.
+        try maria.contacts.offer(OfferedKey(displayName: "Nikos", address: nikos.identity.address, fingerprint: nikos.identity.fingerprint.hex,
+                                            publicKey: nikos.identity.publicKey.data, source: .receivedOtherwise), from: maria.identity)
+        #expect(try maria.contact(nikos).mailbox == nil)
+        await #expect(throws: TransportError.noMailbox(nikos.identity.address.rawValue)) {
+            try await maria.messenger.send(text: "Hi", in: try maria.chat(with: nikos))
+        }
+        // Nothing was created or published.
+        let zones = await cloud.zones, published = await cloud.publicRecords
+        #expect(zones.isEmpty && published.isEmpty)
+        // Adding him by code brings the mailbox ID, and the chat works.
+        try maria.add(nikos); try nikos.add(maria)
+        #expect(try maria.contact(nikos).mailbox == nikos.identity.mailbox)
+        try await maria.messenger.send(text: "Hi", in: try maria.chat(with: nikos))
+        #expect(try await nikos.messenger.receive().received == 1)
     }
 
     @Test func alertsSayOnlyNewMessage() async throws {

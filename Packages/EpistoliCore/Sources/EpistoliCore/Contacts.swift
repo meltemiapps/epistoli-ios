@@ -46,14 +46,19 @@ public struct Contact: Equatable, Sendable, Identifiable {
     /// scan of the current key clears it (`ContactRules`); accepting a pasted key never does.
     /// While set, the contact is Unverified and every chat with them shows the key-change banner.
     public var keyChangedAt: Date?
+    /// Their random mailbox ID, from their contact code. `nil` for group members we were introduced
+    /// to (we never saw their code): we can't invite them to a chat until we add them by code.
+    public var mailbox: MailboxID?
 
-    public init(id: UUID = UUID(), displayName: String, address: TransportAddress, keys: [ContactKey], keyChangedAt: Date? = nil) {
+    public init(id: UUID = UUID(), displayName: String, address: TransportAddress, keys: [ContactKey], keyChangedAt: Date? = nil,
+                mailbox: MailboxID? = nil) {
         precondition(!keys.isEmpty, "a contact needs a key")
         self.id = id
         self.displayName = displayName
         self.address = address
         self.keys = keys
         self.keyChangedAt = keyChangedAt
+        self.mailbox = mailbox
     }
 
     public var currentKey: ContactKey { keys[keys.count - 1] }
@@ -76,10 +81,14 @@ public struct OfferedKey: Sendable {
     public var fingerprint: String
     public var publicKey: Data
     public var source: KeySource
+    /// From a contact code; `nil` for a group introduction.
+    public var mailbox: MailboxID?
 
-    public init(displayName: String, address: TransportAddress, fingerprint: String, publicKey: Data, source: KeySource) {
+    public init(displayName: String, address: TransportAddress, fingerprint: String, publicKey: Data, source: KeySource,
+                mailbox: MailboxID? = nil) {
         self.displayName = displayName
         self.address = address
+        self.mailbox = mailbox
         self.fingerprint = fingerprint.lowercased()
         self.publicKey = publicKey
         self.source = source
@@ -124,8 +133,10 @@ public enum ContactRules {
         let newKey = ContactKey(fingerprint: offer.fingerprint, publicKey: offer.publicKey, source: offer.source, firstSeen: now)
 
         guard var contact = existing else {
-            return (Contact(displayName: offer.displayName, address: offer.address, keys: [newKey]), .added)
+            return (Contact(displayName: offer.displayName, address: offer.address, keys: [newKey], mailbox: offer.mailbox), .added)
         }
+        // A code always carries the person's current mailbox ID; a group introduction never clears it.
+        if let mailbox = offer.mailbox { contact.mailbox = mailbox }
 
         if contact.currentKey.fingerprint == offer.fingerprint {
             if offer.source == .scannedInPerson && (contact.verification == .unverified || contact.needsKeyChangeWarning) {

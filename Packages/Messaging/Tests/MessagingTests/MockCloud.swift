@@ -1,11 +1,27 @@
 import Foundation
 @testable import Messaging
 
+/// A clock tests can move forward, shared by the mock iCloud and the phones.
+final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date = Date(timeIntervalSince1970: 1_800_000_000)
+    var now: Date { lock.withLock { date } }
+    func advance(days: Double) { lock.withLock { date += days * 24 * 60 * 60 } }
+}
+
 /// An in-memory iCloud with several users, enforcing the rules the transport relies on:
 /// - a zone is readable and writable only by its owner and by participants who accepted its share;
 /// - only participants the owner added can accept a share (no public link access);
-/// - the public database is readable by everyone.
+/// - the public database has the security roles in docs/CLOUDKIT.md: no World (signed-out) access;
+///   signed-in users may create and read; only a record's creator may change or delete it;
+/// - public queries need a QUERYABLE index: only `Invite.recipient` has one, and there is no
+///   `recordName` index, so the public database can't be listed.
 actor MockCloud {
+    struct PublicRecord {
+        var record: CloudRecord
+        var creator: String
+    }
+
     struct Zone {
         var participants: Set<String> = []
         var accepted: Set<String> = []
@@ -14,12 +30,17 @@ actor MockCloud {
     }
 
     private(set) var zones: [String: [String: Zone]] = [:]          // owner → name → zone
-    private(set) var publicRecords: [CloudRecord] = []
+    private var publicStore: [PublicRecord] = []
+    var publicRecords: [CloudRecord] { publicStore.map(\.record) }
     private(set) var log: [(seq: Int, owner: String, zone: String, record: String)] = []
     private(set) var subscriptions: [String: String] = [:]           // user → alert body
     private var seq = 0
+    let clock: TestClock
+    static let queryable: [String: Set<String>] = ["Invite": ["recipient"]]
 
-    enum Failure: Error, Equatable { case notPermitted, noSuchZone, noSuchShare }
+    init(clock: TestClock = TestClock()) { self.clock = clock }
+
+    enum Failure: Error, Equatable { case notPermitted, noSuchZone, noSuchShare, notQueryable }
 
     func createZone(_ name: String, owner: String) {
         if zones[owner]?[name] == nil { zones[owner, default: [:]][name] = Zone() }
@@ -63,10 +84,38 @@ actor MockCloud {
         return (visible, seq)
     }
 
-    func savePublic(_ record: CloudRecord) { publicRecords.append(record) }
+    /// `user == nil` is World: someone not signed in to iCloud.
+    func savePublic(_ record: CloudRecord, user: String?) throws {
+        guard let user else { throw Failure.notPermitted }
+        var record = record
+        record.created = clock.now
+        publicStore.append(PublicRecord(record: record, creator: user))
+    }
 
-    func queryPublic(type: String, field: String, value: String) -> [CloudRecord] {
-        publicRecords.filter { $0.type == type && $0.strings[field] == value }
+    func queryPublic(type: String, field: String, value: String, user: String?) throws -> [CloudRecord] {
+        guard user != nil else { throw Failure.notPermitted }                       // no World read
+        guard Self.queryable[type]?.contains(field) == true else { throw Failure.notQueryable }
+        return publicStore.filter { $0.record.type == type && $0.record.strings[field] == value }.map(\.record)
+    }
+
+    /// A query for every record of a type (`TRUEPREDICATE`). CloudKit needs a QUERYABLE
+    /// `recordName` index for it, which `Invite` doesn't have.
+    func listPublic(type: String, user: String?) throws -> [CloudRecord] {
+        guard user != nil else { throw Failure.notPermitted }
+        guard Self.queryable[type]?.contains("recordName") == true else { throw Failure.notQueryable }
+        return publicStore.filter { $0.record.type == type }.map(\.record)
+    }
+
+    func deletePublic(_ names: [String], user: String?) throws {
+        for name in names {
+            guard let record = publicStore.first(where: { $0.record.name == name }) else { continue }
+            guard record.creator == user else { throw Failure.notPermitted }        // creator only
+        }
+        publicStore.removeAll { names.contains($0.record.name) }
+    }
+
+    func acceptedParticipants(zone name: String, owner: String) -> Set<String> {
+        zones[owner]?[name]?.accepted ?? []
     }
 
     func accept(_ url: URL, user: String) throws -> ZoneRef {
@@ -114,9 +163,13 @@ struct MockCloudDatabase: CloudDatabase {
         return CloudChanges(records: records.map { (zone: $0.0, record: $0.1) }, state: Data(String(next).utf8))
     }
 
-    func savePublic(_ record: CloudRecord) async throws { await cloud.savePublic(record) }
+    func savePublic(_ record: CloudRecord) async throws { try await cloud.savePublic(record, user: user) }
     func queryPublic(type: String, field: String, equals value: String) async throws -> [CloudRecord] {
-        await cloud.queryPublic(type: type, field: field, value: value)
+        try await cloud.queryPublic(type: type, field: field, value: value, user: user)
+    }
+    func deletePublic(_ names: [String]) async throws { try await cloud.deletePublic(names, user: user) }
+    func acceptedParticipants(zone name: String) async throws -> Set<String> {
+        await cloud.acceptedParticipants(zone: name, owner: user)
     }
     func acceptShare(_ url: URL) async throws -> ZoneRef { try await cloud.accept(url, user: user) }
     func subscribe(alertBody: String) async throws { await cloud.subscribe(user: user, alertBody: alertBody) }

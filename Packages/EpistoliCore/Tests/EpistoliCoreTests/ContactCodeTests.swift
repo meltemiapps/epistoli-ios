@@ -26,7 +26,7 @@ import Testing
     let address = TransportAddress(rawValue: "loopback:ABCDEFGHIJKLMNOPQRSTUVWXYZ")!
 
     func sample(name: String = "Μαρία", keyBytes: Int = 500) -> ContactCode {
-        ContactCode(fingerprint: Data((0..<20).map(UInt8.init)), address: address,
+        ContactCode(fingerprint: Data((0..<20).map(UInt8.init)), mailbox: MailboxID(hex: "00112233445566778899aabbccddeeff")!, address: address,
                     displayName: name, publicKey: Data((0..<keyBytes).map { UInt8($0 % 251) }))
     }
 
@@ -50,7 +50,7 @@ import Testing
     @Test func sizeForATypicalKey() throws {
         // A Curve25519 public key from GopenPGP is about 500 bytes; see docs/CONTACT_CODE.md.
         let binary = try sample().binary()
-        #expect(binary.count == 1 + 20 + 1 + address.rawValue.utf8.count + 1 + "Μαρία".utf8.count + 2 + 500)
+        #expect(binary.count == 1 + 20 + 16 + 1 + address.rawValue.utf8.count + 1 + "Μαρία".utf8.count + 2 + 500)
         #expect(try sample().text().count == 4 + (binary.count / 2) * 3 + (binary.count % 2) * 2 + 1)
     }
 
@@ -68,8 +68,29 @@ import Testing
 
     @Test func rejectsUnknownVersion() throws {
         var binary = try sample().binary()
-        binary[0] = 2
-        #expect(throws: ContactCode.DecodingError.unsupportedVersion(2)) { try ContactCode(binary: binary) }
+        binary[0] = 3
+        #expect(throws: ContactCode.DecodingError.unsupportedVersion(3)) { try ContactCode(binary: binary) }
+        // Version 1 (no mailbox ID) came only from pre-release builds.
+        binary[0] = 1
+        #expect(throws: ContactCode.DecodingError.unsupportedVersion(1)) { try ContactCode(binary: binary) }
+    }
+
+    @Test func mailboxTravelsInTheCode() throws {
+        let code = sample()
+        let binary = try code.binary()
+        #expect(binary[0] == 2)
+        #expect(binary[21..<37] == MailboxID(hex: "00112233445566778899aabbccddeeff")!.bytes)
+        #expect(try ContactCode(binary: binary).mailbox == code.mailbox)
+    }
+
+    @Test func mailboxIDs() throws {
+        let a = MailboxID.random(), b = MailboxID.random()
+        #expect(a != b && a.hex.count == 32 && MailboxID(hex: a.hex) == a)
+        #expect(MailboxID(hex: "00112233445566778899AABBCCDDEEFF") == nil)   // lowercase only
+        #expect(MailboxID(hex: "0011") == nil)
+        #expect(MailboxID(bytes: Data(count: 15)) == nil)
+        let json = try JSONEncoder().encode([a])
+        #expect(try JSONDecoder().decode([MailboxID].self, from: json) == [a])
     }
 
     @Test func longNamesAreCutOnACharacterBoundary() throws {
@@ -108,6 +129,18 @@ import Testing
         let pasted = try apply(offer("aaaa", .receivedOtherwise), to: nil, at: t0)
         #expect(pasted.outcome == .added && pasted.contact.verification == .unverified)
         #expect(!pasted.contact.needsKeyChangeWarning)
+    }
+
+    @Test func codesSetTheMailboxAndIntroductionsNeverClearIt() throws {
+        let first = MailboxID.random(), second = MailboxID.random()
+        var o = offer("aaaa", .scannedInPerson); o.mailbox = first
+        let added = try apply(o, to: nil, at: t0).contact
+        #expect(added.mailbox == first)
+        // A group introduction (no code, no mailbox) leaves it alone.
+        #expect(try apply(offer("aaaa", .receivedOtherwise), to: added, at: t1).contact.mailbox == first)
+        // A new code (new phone) brings a new mailbox with the new key.
+        var newPhone = offer("bbbb", .receivedOtherwise); newPhone.mailbox = second
+        #expect(try apply(newPhone, to: added, at: t1).contact.mailbox == second)
     }
 
     @Test func rescanningInPersonVerifies() throws {

@@ -7,6 +7,8 @@ public enum ContactCodeError: Error, Equatable, Sendable {
     case notAContactCode
     /// Made by a newer version of the app.
     case unsupportedVersion
+    /// Made by a pre-release build (version 1 codes had no mailbox ID).
+    case olderVersion
     /// Damaged or incomplete.
     case damaged
     /// The key could not be used: a private key, expired, revoked or not a key at all.
@@ -19,13 +21,13 @@ public enum ContactCodeError: Error, Equatable, Sendable {
 public enum ContactCodec {
     /// The text in "My code". Built from the public key only; the private key cannot reach it.
     public static func code(for identity: Identity) throws -> String {
-        try code(displayName: identity.displayName, address: identity.address, publicKey: identity.publicKey)
+        try code(displayName: identity.displayName, mailbox: identity.mailbox, address: identity.address, publicKey: identity.publicKey)
     }
 
-    public static func code(displayName: String, address: TransportAddress, publicKey: PGPPublicKey) throws -> String {
+    public static func code(displayName: String, mailbox: MailboxID, address: TransportAddress, publicKey: PGPPublicKey) throws -> String {
         guard let fingerprint = Data(hex: publicKey.fingerprint.hex) else { throw ContactCodeError.fingerprintMismatch }
         do {
-            return try ContactCode(fingerprint: fingerprint, address: address, displayName: displayName,
+            return try ContactCode(fingerprint: fingerprint, mailbox: mailbox, address: address, displayName: displayName,
                                    publicKey: publicKey.data).text()
         } catch {
             throw ContactCodeError.damaged
@@ -40,8 +42,8 @@ public enum ContactCodec {
             code = try ContactCode(text: text)
         } catch .notAContactCode {
             throw .notAContactCode
-        } catch .unsupportedVersion {
-            throw .unsupportedVersion
+        } catch .unsupportedVersion(let version) {
+            throw version < ContactCode.version ? .olderVersion : .unsupportedVersion
         } catch {
             throw .damaged
         }
@@ -50,7 +52,7 @@ public enum ContactCodec {
         guard key.fingerprint.hex == code.fingerprint.hexString else { throw .fingerprintMismatch }
         let name = code.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         return OfferedKey(displayName: name.isEmpty ? "?" : name, address: code.address,
-                          fingerprint: key.fingerprint.hex, publicKey: key.data, source: source)
+                          fingerprint: key.fingerprint.hex, publicKey: key.data, source: source, mailbox: code.mailbox)
     }
 }
 

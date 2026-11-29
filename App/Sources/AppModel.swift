@@ -48,7 +48,7 @@ final class AppModel {
     }
 
     private func makeMessenger() {
-        guard let env, let identity, let transport = try? env.transport(for: identity.address) else { messenger = nil; return }
+        guard let env, let identity, let transport = try? env.transport(for: identity) else { messenger = nil; return }
         messenger = Messenger(identity: identity, contacts: env.contacts, store: env.conversations, transport: transport)
         reloadConversations()
         if let cloud = transport as? CloudKitTransport {
@@ -264,9 +264,11 @@ final class AppModel {
         case .noRecipients: "No one in this chat can receive messages: they're no longer your contacts."
         case .groupTooLarge: "Groups can have up to \(ConversationLimits.maxGroupMembers) people, including you."
         case .emptyMessage, .unknownConversation, nil:
-            (error as? TransportError) == .accountUnavailable
-                ? "Sign in to iCloud in Settings to send and receive messages."
-                : "Couldn't send: \(error.localizedDescription)"
+            switch error as? TransportError {
+            case .accountUnavailable: "Sign in to iCloud in Settings to send and receive messages."
+            case .noMailbox: "Add everyone in this chat by their code first: scan it in person, or paste it."
+            default: "Couldn't send: \(error.localizedDescription)"
+            }
         }
     }
 }

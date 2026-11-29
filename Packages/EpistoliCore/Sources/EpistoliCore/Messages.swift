@@ -314,6 +314,10 @@ public struct LoopbackLayout: Sendable {
 /// URL). Sent as a `pgp` envelope to that member only: the transport sees only ciphertext.
 public struct Invitation: Codable, Equatable, Sendable {
     public static let version = 1
+    /// The sealed form (an OpenPGP message) is far smaller; anything larger is refused unread.
+    public static let maxBytes = 64 * 1024
+    /// Invitations older than this are ignored, and their senders delete them (docs/CLOUDKIT.md).
+    public static let lifetime: TimeInterval = 7 * 24 * 60 * 60
 
     public var v: Int
     public var from: TransportAddress

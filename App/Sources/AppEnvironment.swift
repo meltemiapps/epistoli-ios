@@ -63,14 +63,14 @@ struct AppEnvironment: Sendable {
                               secrets: secrets, wrapperTag: wrapperTag)
     }
 
-    /// The transport for our identity's address.
-    func transport(for address: TransportAddress) throws -> any Transport {
+    /// The transport for our identity: its address, and on CloudKit its mailbox ID for invitations.
+    func transport(for identity: Identity) throws -> any Transport {
         switch transportKind {
         case .loopback:
-            return LoopbackTransport(root: loopbackRoot, owner: address)
+            return LoopbackTransport(root: loopbackRoot, owner: identity.address)
         case .cloudkit:
             guard let cloud else { throw TransportError.accountUnavailable }
-            return try CloudKitTransport(database: cloud, me: address, folder: cloudState)
+            return try CloudKitTransport(database: cloud, me: identity.address, mailbox: identity.mailbox, folder: cloudState)
         }
     }
 

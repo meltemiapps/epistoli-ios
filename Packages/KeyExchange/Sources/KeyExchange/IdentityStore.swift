@@ -9,6 +9,8 @@ import SealedStorage
 public struct Identity: Sendable {
     public let displayName: String
     public let address: TransportAddress
+    /// Our random mailbox ID, shown in "My code". Invitations to new chats are left for us under it.
+    public let mailbox: MailboxID
     public let privateKey: PGPPrivateKey
     public let publicKey: PGPPublicKey
 
@@ -51,6 +53,8 @@ public struct IdentityStore: Sendable {
     private struct Profile: Codable {
         var displayName: String
         var address: String
+        /// Missing in profiles from builds before section 5; `load()` then adds one.
+        var mailbox: MailboxID?
     }
 
     /// The stored identity, or `nil` before onboarding.
@@ -60,7 +64,13 @@ public struct IdentityStore: Sendable {
         let privateKey = PGPPrivateKey(data: try wrapper.unwrap(wrapped))
         guard let profile = try? JSONDecoder().decode(Profile.self, from: profileData),
               let address = TransportAddress(rawValue: profile.address) else { throw IdentityError.corruptProfile }
-        return Identity(displayName: profile.displayName, address: address,
+        var mailbox = profile.mailbox
+        if mailbox == nil {
+            mailbox = .random()
+            try store.set(try JSONEncoder().encode(Profile(displayName: profile.displayName, address: profile.address, mailbox: mailbox)),
+                          for: Self.profileAccount)
+        }
+        return Identity(displayName: profile.displayName, address: address, mailbox: mailbox!,
                         privateKey: privateKey, publicKey: try SealedCrypto.publicKey(of: privateKey))
     }
 
@@ -74,13 +84,13 @@ public struct IdentityStore: Sendable {
     public func create(displayName: String, address: TransportAddress) throws -> Identity {
         let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw IdentityError.emptyName }
-        return try save(name: name, address: address, privateKey: SealedCrypto.generateIdentity(name: Self.keyUserID))
+        return try save(name: name, address: address, mailbox: .random(), privateKey: SealedCrypto.generateIdentity(name: Self.keyUserID))
     }
 
     /// A new key pair for the same name and address: what a contact sees when someone gets a new
     /// phone. Used by the Debug-only "Simulate new phone" setting to test the key-change warning.
     public func replaceKey(of identity: Identity) throws -> Identity {
-        try save(name: identity.displayName, address: identity.address,
+        try save(name: identity.displayName, address: identity.address, mailbox: identity.mailbox,
                  privateKey: SealedCrypto.generateIdentity(name: Self.keyUserID))
     }
 
@@ -88,17 +98,18 @@ public struct IdentityStore: Sendable {
     public func rename(_ identity: Identity, to displayName: String) throws -> Identity {
         let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw IdentityError.emptyName }
-        try store.set(try JSONEncoder().encode(Profile(displayName: name, address: identity.address.rawValue)), for: Self.profileAccount)
-        return Identity(displayName: name, address: identity.address, privateKey: identity.privateKey, publicKey: identity.publicKey)
+        try store.set(try JSONEncoder().encode(Profile(displayName: name, address: identity.address.rawValue, mailbox: identity.mailbox)),
+                      for: Self.profileAccount)
+        return Identity(displayName: name, address: identity.address, mailbox: identity.mailbox, privateKey: identity.privateKey, publicKey: identity.publicKey)
     }
 
-    private func save(name: String, address: TransportAddress, privateKey: PGPPrivateKey) throws -> Identity {
+    private func save(name: String, address: TransportAddress, mailbox: MailboxID, privateKey: PGPPrivateKey) throws -> Identity {
         let publicKey = try SealedCrypto.publicKey(of: privateKey)
         try store.set(try wrapper.wrap(privateKey.data), for: Self.keyAccount)
-        try store.set(try JSONEncoder().encode(Profile(displayName: name, address: address.rawValue)), for: Self.profileAccount)
+        try store.set(try JSONEncoder().encode(Profile(displayName: name, address: address.rawValue, mailbox: mailbox)), for: Self.profileAccount)
         // Only public information is ever logged.
         Self.log.info("Stored identity key \(publicKey.fingerprint.hex, privacy: .public)")
-        return Identity(displayName: name, address: address, privateKey: privateKey, publicKey: publicKey)
+        return Identity(displayName: name, address: address, mailbox: mailbox, privateKey: privateKey, publicKey: publicKey)
     }
 
     /// A random mailbox on the loopback transport (section 4). Section 5 adds iCloud addresses.
