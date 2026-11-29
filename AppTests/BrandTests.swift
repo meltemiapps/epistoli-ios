@@ -19,8 +19,14 @@ import Testing
         #expect(Brand.string(for: "NSCameraUsageDescription") == "Scan a family member's Επιστολή code to add their key")
     }
 
-    @Test func declaresNonExemptEncryption() {
-        #expect(Bundle.main.object(forInfoDictionaryKey: "ITSAppUsesNonExemptEncryption") as? Bool == true)
+    // Apple's App Encryption Documentation form (standard algorithms, not distributed in France)
+    // says no documents are needed and to declare NO.
+    @Test func declaresNoNonExemptEncryption() {
+        #expect(Bundle.main.object(forInfoDictionaryKey: "ITSAppUsesNonExemptEncryption") as? Bool == false)
+    }
+
+    @Test func hasAnAppIcon() {
+        #expect(Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") as? String == "AppIcon")
     }
 
     @Test func compatibilityModeNeverSet() {
