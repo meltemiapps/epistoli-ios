@@ -104,7 +104,8 @@ public final class Messenger: Sendable {
         let blob = conversation.pgp
             ? try SealedCrypto.encrypt(attachment.data, to: recipients.map(\.key), signedBy: identity.privateKey)
             : attachment.data
-        try await transport.prepare(id, recipients: recipients.map(\.address), seal: invitationSealer(for: recipients))
+        try await transport.prepare(id, recipients: recipients.map(\.address), mailboxes: try mailboxes(),
+                                    seal: invitationSealer(for: recipients))
         try await transport.putBlob(blob, id: blobID, conversation: id)
         let name = String(attachment.name.prefix(200))
         let info = AttachmentInfo(blob: blobID, name: name.isEmpty ? "attachment" : name, mime: attachment.mime,
@@ -129,7 +130,8 @@ public final class Messenger: Sendable {
         let payload = Payload(id: message.id, from: identity.address, conversation: id,
                               group: try groupInfo(for: conversation), lamport: message.lamport, sentAt: message.sentAt, content: content)
         let envelope = try seal(payload, pgp: pgp, to: recipients.map(\.key))
-        try await transport.prepare(id, recipients: recipients.map(\.address), seal: invitationSealer(for: recipients))
+        try await transport.prepare(id, recipients: recipients.map(\.address), mailboxes: try mailboxes(),
+                                    seal: invitationSealer(for: recipients))
         try await transport.deliver(envelope, id: message.id, conversation: id, to: recipients.map(\.address))
         try store.insert(message, attachment: attachmentData, now: now())
         return message
@@ -145,16 +147,22 @@ public final class Messenger: Sendable {
         return try envelope.encoded()
     }
 
-    /// Seals an invitation for one recipient: encrypted to them alone and signed by us.
+    /// Seals an invitation for one recipient: an OpenPGP message encrypted to them alone and signed
+    /// by us, always, even in a chat with PGP off. There is no envelope around it, so nothing in the
+    /// public database says who sent it: the recipient finds out by verifying the signature.
     private func invitationSealer(for recipients: [(address: TransportAddress, key: PGPPublicKey)])
         -> @Sendable (TransportAddress, Invitation) throws -> Data {
         let keys = Dictionary(recipients.map { ($0.address, $0.key) }, uniquingKeysWith: { a, _ in a })
         let me = identity
         return { address, invitation in
             guard let key = keys[address], invitation.from == me.address else { throw MessagingError.noRecipients }
-            let body = try SealedCrypto.encrypt(invitation.encoded(), to: [key], signedBy: me.privateKey)
-            return try Envelope(id: UUID(), from: me.address, mode: .pgp, body: body).encoded()
+            return try SealedCrypto.encrypt(invitation.encoded(), to: [key], signedBy: me.privateKey)
         }
+    }
+
+    /// Our contacts' mailbox IDs, from their codes.
+    private func mailboxes() throws -> [TransportAddress: MailboxID] {
+        Dictionary(try contacts.all().compactMap { c in c.mailbox.map { (c.address, $0) } }, uniquingKeysWith: { a, _ in a })
     }
 
     private func conversation(_ id: ConversationID) throws -> Conversation {
@@ -229,17 +237,23 @@ public final class Messenger: Sendable {
         try await transport.retryRejected()
     }
 
-    /// An invitation must be a `pgp` envelope from a contact, signed with their current key, for a
-    /// conversation that includes us. Joining only gives access to ciphertext: every message in the
-    /// conversation is still checked by `process` like any other.
+    /// An invitation is an OpenPGP message encrypted to us and signed with a contact's current key,
+    /// for a conversation that includes us. It names no sender on the outside, so we try each
+    /// contact's key; if none verifies, it waits (we may add the sender later) until it expires.
+    /// Joining only gives access to ciphertext: every message in the conversation is still checked
+    /// by `process` like any other.
     private func processInvitation(_ item: InboxItem) async throws -> Outcome {
-        let envelope = try Envelope.decode(item.data)
-        guard envelope.mode == .pgp else { return .rejected }
-        guard let sender = try contacts.all().first(where: { $0.address == envelope.from }) else { return .waiting }
-        let body = try SealedCrypto.decrypt(envelope.body, with: identity.privateKey,
-                                            verifyingSender: try PGPPublicKey(data: sender.currentKey.publicKey))
+        guard item.data.count <= Invitation.maxBytes else { return .rejected }
+        var found: (sender: Contact, body: Data)?
+        for contact in try contacts.all() {
+            guard let key = try? PGPPublicKey(data: contact.currentKey.publicKey),
+                  let body = try? SealedCrypto.decrypt(item.data, with: identity.privateKey, verifyingSender: key) else { continue }
+            found = (contact, body)
+            break
+        }
+        guard let (sender, body) = found else { return .waiting }
         let invitation = try Invitation.decode(body)
-        guard invitation.v == Invitation.version, invitation.from == envelope.from else { return .rejected }
+        guard invitation.v == Invitation.version, invitation.from == sender.address else { return .rejected }
         switch invitation.conversation.kind {
         case .direct:
             guard Set(invitation.conversation.directMembers) == [identity.address, sender.address] else { return .rejected }
@@ -330,6 +344,7 @@ public final class Messenger: Sendable {
             do {
                 let key = try SealedCrypto.importPublicKey(member.publicKey)
                 let name = String(member.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ContactCode.maxNameBytes))
+                // No mailbox ID: the group's list never carries one (only a contact code does).
                 try contacts.offer(OfferedKey(displayName: name.isEmpty ? "Group member" : name, address: member.address,
                                               fingerprint: key.fingerprint.hex, publicKey: key.data, source: .receivedOtherwise),
                                    from: identity, now: now())

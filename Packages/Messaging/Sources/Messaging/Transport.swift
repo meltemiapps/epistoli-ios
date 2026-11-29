@@ -25,9 +25,10 @@ public struct InboxItem: Sendable, Equatable {
 /// Section 4: `LoopbackTransport`. Section 5: `CloudKitTransport`.
 public protocol Transport: Sendable {
     /// Makes sure every recipient can receive messages in the conversation. CloudKit creates the
-    /// conversation's zone and share on first use and leaves each new participant an invitation;
-    /// `seal` turns an invitation into a `pgp` envelope for that one recipient.
-    func prepare(_ conversation: ConversationID, recipients: [TransportAddress],
+    /// conversation's zone and share on first use and leaves each new participant an invitation
+    /// under their mailbox ID (from their contact code). `seal` turns an invitation into an OpenPGP
+    /// message encrypted to that one recipient and signed by us, whatever the chat's PGP setting.
+    func prepare(_ conversation: ConversationID, recipients: [TransportAddress], mailboxes: [TransportAddress: MailboxID],
                  seal: @Sendable (TransportAddress, Invitation) throws -> Data) async throws
     /// Delivers one envelope (already encrypted to all of `recipients`).
     func deliver(_ envelope: Data, id: UUID, conversation: ConversationID, to recipients: [TransportAddress]) async throws
@@ -54,6 +55,9 @@ public enum TransportError: Error, Equatable, Sendable {
     /// The transport's account isn't available (CloudKit: not signed in to iCloud).
     case accountUnavailable
     case invalidLink
+    /// We have no mailbox ID for this person (a group member we were introduced to, never added by
+    /// code), so we can't leave them an invitation.
+    case noMailbox(String)
 }
 
 /// The section 4 transport: a folder on disk. Simulators on one Mac share it, so two simulators can
@@ -72,7 +76,7 @@ public struct LoopbackTransport: Transport {
     private var files: FileManager { .default }
 
     /// Every mailbox is reachable on loopback: nothing to set up.
-    public func prepare(_ conversation: ConversationID, recipients: [TransportAddress],
+    public func prepare(_ conversation: ConversationID, recipients: [TransportAddress], mailboxes: [TransportAddress: MailboxID],
                         seal: @Sendable (TransportAddress, Invitation) throws -> Data) async throws {
         for recipient in recipients where layout.mailbox(for: recipient) == nil {
             throw TransportError.unsupportedAddress(recipient.rawValue)

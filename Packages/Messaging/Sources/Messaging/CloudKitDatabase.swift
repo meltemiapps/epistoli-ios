@@ -127,6 +127,25 @@ public struct CloudKitDatabase: CloudDatabase {
         return records.map(Self.cloudRecord)
     }
 
+    public func deletePublic(_ names: [String]) async throws {
+        let ids = names.map { CKRecord.ID(recordName: $0) }
+        let result = try await container.publicCloudDatabase.modifyRecords(saving: [], deleting: ids)
+        for id in ids {
+            do {
+                try result.deleteResults[id]?.get()
+            } catch let error as CKError where error.code == .unknownItem {
+                continue   // already gone
+            }
+        }
+    }
+
+    public func acceptedParticipants(zone name: String) async throws -> Set<String> {
+        let id = CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: CKRecordZone.ID(zoneName: name, ownerName: CKCurrentUserDefaultName))
+        guard let share = try await optionalRecord(id, in: privateDB) as? CKShare else { return [] }
+        return Set(share.participants.filter { $0.acceptanceStatus == .accepted && $0.role != .owner }
+            .compactMap { $0.userIdentity.userRecordID?.recordName })
+    }
+
     public func acceptShare(_ url: URL) async throws -> ZoneRef {
         let metadata = try await container.shareMetadata(for: url)
         _ = try await container.accept(metadata)
@@ -190,7 +209,7 @@ public struct CloudKitDatabase: CloudDatabase {
     }
 
     private static func cloudRecord(_ ck: CKRecord) -> CloudRecord {
-        var record = CloudRecord(type: ck.recordType, name: ck.recordID.recordName)
+        var record = CloudRecord(type: ck.recordType, name: ck.recordID.recordName, created: ck.creationDate)
         for key in ck.allKeys() {
             switch ck[key] {
             case let value as String: record.strings[key] = value

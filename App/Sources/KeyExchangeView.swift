@@ -228,6 +228,7 @@ struct ScanView: View {
         switch error {
         case .notAContactCode: "That isn't a \(Brand.displayName) code."
         case .unsupportedVersion: "This code was made by a newer version of \(Brand.displayName). Update the app and try again."
+        case .olderVersion: "This code was made by an older test version of \(Brand.displayName). Ask them to update and show their code again."
         case .damaged: "The code is damaged or incomplete. Copy it again, or scan it in person."
         case .invalidKey: "The key in this code can't be used. Ask for a new code."
         case .fingerprintMismatch: "The code doesn't match its key. Don't use it; scan the code in person instead."

@@ -77,6 +77,9 @@ private func scanner(_ identity: Identity) -> PrivateKeyLeakScanner {
         #expect(offer.address == me.address)
         #expect(offer.displayName == "Μαρία Παπαδοπούλου")
         #expect(offer.publicKey == me.publicKey.data)
+        #expect(offer.mailbox == me.mailbox)
+        // The mailbox ID is random, not derived from the key, name or address.
+        #expect(!me.mailbox.hex.contains(me.fingerprint.hex.prefix(8)))
         // Reported in docs/CONTACT_CODE.md: about 600 bytes binary, 900 characters, QR version 19 at level M.
         print("contact code: binary \(binary.count) bytes, text \(text.count) characters, key \(me.publicKey.data.count) bytes")
         #expect(text.count < 1000)
@@ -85,7 +88,7 @@ private func scanner(_ identity: Identity) -> PrivateKeyLeakScanner {
     @Test func aCodeCarryingAPrivateKeyIsRejected() throws {
         let (store, _, _) = try identityStore()
         let me = try store.create(displayName: "Maria")
-        let evil = try ContactCode(fingerprint: Data(hex: me.fingerprint.hex)!, address: me.address,
+        let evil = try ContactCode(fingerprint: Data(hex: me.fingerprint.hex)!, mailbox: me.mailbox, address: me.address,
                                    displayName: "Maria", publicKey: me.privateKey.data).text()
         #expect(throws: ContactCodeError.invalidKey) { try ContactCodec.read(evil, source: .scannedInPerson) }
     }
@@ -94,9 +97,27 @@ private func scanner(_ identity: Identity) -> PrivateKeyLeakScanner {
         let (store, _, _) = try identityStore()
         let me = try store.create(displayName: "Maria")
         let other = try SealedCrypto.publicKey(of: SealedCrypto.generateIdentity(name: "x"))
-        let forged = try ContactCode(fingerprint: Data(hex: other.fingerprint.hex)!, address: me.address,
+        let forged = try ContactCode(fingerprint: Data(hex: other.fingerprint.hex)!, mailbox: me.mailbox, address: me.address,
                                      displayName: "Maria", publicKey: me.publicKey.data).text()
         #expect(throws: ContactCodeError.fingerprintMismatch) { try ContactCodec.read(forged, source: .scannedInPerson) }
+    }
+
+    @Test func mailboxIsKeptAcrossRelaunchRenameAndNewKey() throws {
+        let (store, _, _) = try identityStore()
+        let me = try store.create(displayName: "Maria")
+        #expect(try store.load()?.mailbox == me.mailbox)
+        #expect(try store.rename(me, to: "Μαρία").mailbox == me.mailbox)
+        #expect(try store.replaceKey(of: me).mailbox == me.mailbox)
+        // A new identity (onboarding again) gets a new one.
+        #expect(try store.create(displayName: "Maria").mailbox != me.mailbox)
+    }
+
+    @Test func preReleaseCodesAskForAnUpdateNotDamage() throws {
+        let (store, _, _) = try identityStore()
+        var binary = try ContactCode(text: try ContactCodec.code(for: try store.create(displayName: "Maria"))).binary()
+        binary[0] = 1
+        let old = ContactCode.prefix + Base45.encode(binary) + "."
+        #expect(throws: ContactCodeError.olderVersion) { try ContactCodec.read(old, source: .scannedInPerson) }
     }
 
     @Test func otherQRCodesAreNotContactCodes() {
@@ -133,6 +154,7 @@ private func scanner(_ identity: Identity) -> PrivateKeyLeakScanner {
         #expect(stored.keys.map(\.fingerprint) == [maria.fingerprint.hex, newMaria.fingerprint.hex])
         #expect(stored.keys[0].source == .scannedInPerson && stored.keys[0].replacedAt != nil)
         #expect(stored.currentKey.source == .receivedOtherwise)
+        #expect(stored.mailbox == maria.mailbox)   // saved from the code, read back from the database
         #expect(try contacts.contact(id: stored.id) == stored)
     }
 

@@ -31,6 +31,9 @@ public final class ContactStore: Sendable {
             }
             try db.create(index: "contactKey_fingerprint", on: "contactKey", columns: ["fingerprint"])
         }
+        migrator.registerMigration("contacts.v2-mailbox") { db in
+            try db.alter(table: "contact") { t in t.add(column: "mailbox", .text) }
+        }
     }
 
     /// Every contact, by name.
@@ -80,12 +83,13 @@ public final class ContactStore: Sendable {
 
     private static func save(_ contact: Contact, isNew: Bool, now: Date, in db: Database) throws {
         if isNew {
-            try db.execute(sql: "INSERT INTO contact (id, displayName, address, keyChangedAt, createdAt) VALUES (?, ?, ?, ?, ?)",
-                           arguments: [contact.id.uuidString, contact.displayName, contact.address.rawValue, contact.keyChangedAt, now])
+            try db.execute(sql: "INSERT INTO contact (id, displayName, address, keyChangedAt, createdAt, mailbox) VALUES (?, ?, ?, ?, ?, ?)",
+                           arguments: [contact.id.uuidString, contact.displayName, contact.address.rawValue, contact.keyChangedAt, now,
+                                       contact.mailbox?.hex])
         } else {
             // The scanner may have renamed the contact; a code's name never overwrites it.
-            try db.execute(sql: "UPDATE contact SET keyChangedAt = ? WHERE id = ?",
-                           arguments: [contact.keyChangedAt, contact.id.uuidString])
+            try db.execute(sql: "UPDATE contact SET keyChangedAt = ?, mailbox = ? WHERE id = ?",
+                           arguments: [contact.keyChangedAt, contact.mailbox?.hex, contact.id.uuidString])
         }
         // Rewrite the history: it is small (a few keys) and this keeps rows and model identical.
         try db.execute(sql: "DELETE FROM contactKey WHERE contactId = ?", arguments: [contact.id.uuidString])
@@ -107,6 +111,8 @@ public final class ContactStore: Sendable {
         guard let uuid = UUID(uuidString: id), let address = TransportAddress(rawValue: row["address"]), !keys.isEmpty else {
             throw DatabaseError(message: "corrupt contact row \(id)")
         }
-        return Contact(id: uuid, displayName: row["displayName"], address: address, keys: keys, keyChangedAt: row["keyChangedAt"])
+        let mailbox = (row["mailbox"] as String?).flatMap(MailboxID.init(hex:))
+        return Contact(id: uuid, displayName: row["displayName"], address: address, keys: keys, keyChangedAt: row["keyChangedAt"],
+                       mailbox: mailbox)
     }
 }

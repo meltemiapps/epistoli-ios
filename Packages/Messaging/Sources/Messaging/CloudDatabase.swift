@@ -24,13 +24,17 @@ public struct CloudRecord: Sendable, Equatable {
     public var bytes: [String: Data]
     /// Large binary fields (CloudKit `Asset`).
     public var assets: [String: Data]
+    /// CloudKit's creation date (`___createTime`), set by the server. `nil` on records not saved yet.
+    public var created: Date?
 
-    public init(type: String, name: String, strings: [String: String] = [:], bytes: [String: Data] = [:], assets: [String: Data] = [:]) {
+    public init(type: String, name: String, strings: [String: String] = [:], bytes: [String: Data] = [:], assets: [String: Data] = [:],
+                created: Date? = nil) {
         self.type = type
         self.name = name
         self.strings = strings
         self.bytes = bytes
         self.assets = assets
+        self.created = created
     }
 }
 
@@ -61,8 +65,16 @@ public protocol CloudDatabase: Sendable {
     func record(named name: String, in zone: ZoneRef) async throws -> CloudRecord?
     /// Changes in our zones (private database) and joined zones (shared database) since `state`.
     func changes(since state: Data?) async throws -> CloudChanges
+    /// Public database. Security roles (docs/CLOUDKIT.md): no World access; signed-in users may
+    /// create and read; only a record's creator may change or delete it.
     func savePublic(_ record: CloudRecord) async throws
+    /// The only public query the app makes: records whose `field` is exactly `value`. There is no
+    /// `recordName` index, so the public database can't be listed.
     func queryPublic(type: String, field: String, equals value: String) async throws -> [CloudRecord]
+    /// Deletes public records we created.
+    func deletePublic(_ names: [String]) async throws
+    /// The participants (user record names) who have accepted the share of our zone.
+    func acceptedParticipants(zone name: String) async throws -> Set<String>
     /// Accepts a share we're a participant of. Returns the shared zone.
     func acceptShare(_ url: URL) async throws -> ZoneRef
     /// Push notifications for changes in the private and shared databases, with this fixed alert
