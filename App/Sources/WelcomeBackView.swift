@@ -85,12 +85,8 @@ struct RestoreForm: View {
         Card(spacing: 10) {
             Text("Your backup passphrase").font(.system(size: 16, weight: .semibold))
             Text(intro).font(.system(size: 13)).lineSpacing(2).opacity(0.9)
-            SecureField("", text: $passphrase, prompt: Text("Backup passphrase").foregroundStyle(.white.opacity(0.7)))
-                .font(.system(size: 16)).textContentType(.password).autocorrectionDisabled().textInputAutocapitalization(.never)
-                .submitLabel(.go).onSubmit(restore)
-                .fieldStyle()
-                .accessibilityLabel("Backup passphrase")
-                .accessibilityIdentifier("restore.passphrase")
+            PassphraseField(prompt: "Backup passphrase", text: $passphrase, identifier: "restore.passphrase",
+                            accessibilityLabel: "Backup passphrase", onSubmit: restore)
             if let error {
                 Text(error).font(.system(size: 14, weight: .semibold)).accessibilityIdentifier("restore.error")
             }

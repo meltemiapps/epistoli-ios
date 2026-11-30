@@ -92,6 +92,13 @@ final class BackupDemo: XCTestCase {
         XCTAssertTrue(element("backup.save").isEnabled, "the toggle didn't switch on")
         shot("warning-ticked")
         tap("backup.save")
+        // Check your words: typed again, in capitals (iOS autocapitalisation must not matter).
+        XCTAssertTrue(element("backup.check").waitForExistence(timeout: 10))
+        XCTAssertFalse(element("backup.done").exists, "backed up before the words were checked")
+        element("backup.check").tap()
+        element("backup.check").typeText(passphrase.uppercased())
+        shot("check-your-words")
+        tap("backup.checkSave")
         XCTAssertTrue(element("backup.done").waitForExistence(timeout: 60))
         shot("backed-up")
         tap("header.back")

@@ -26,7 +26,7 @@ SWIFT_STRICT_CONCURRENCY = complete
 
 // Versioning
 MARKETING_VERSION = 1.0.0
-CURRENT_PROJECT_VERSION = 3
+CURRENT_PROJECT_VERSION = 4
 
 // Per-machine settings for signed builds (team, entitlements, TRANSPORT_KIND = cloudkit).
 // Optional and gitignored: see docs/CLOUDKIT.md, "Turning it on". CI never has it.

@@ -473,7 +473,7 @@ extension AppModel {
 
     static func describe(backupError error: any Error) -> String {
         switch error as? KeyBackupError {
-        case .wrongPassphraseOrDamaged: "That passphrase doesn't open the backup. Check it word by word, including spaces."
+        case .wrongPassphraseOrDamaged: "That passphrase doesn't open the backup. Check each word against your written copy."
         case .passphraseTooShort: "Use at least \(Passphrase.minimumLength) characters, or the six suggested words."
         case .unsupportedVersion: "This backup was made by a newer version. Update the app from the App Store, then try again."
         case .damaged: "The backup is damaged and can't be restored."
