@@ -385,6 +385,8 @@ struct SoftButtonStyle: ButtonStyle {
 
 /// Red-tinted button for destructive actions (demo: "Regenerate keypair…").
 struct DestructiveButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         configuration.label
@@ -393,6 +395,7 @@ struct DestructiveButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 46)
             .background(Color(red: 179 / 255, green: 38 / 255, blue: 30 / 255).opacity(configuration.isPressed ? 0.5 : 0.35), in: shape)
             .overlay(shape.strokeBorder(Color(red: 1, green: 140 / 255, blue: 130 / 255).opacity(0.7), lineWidth: 1))
+            .opacity(isEnabled ? 1 : 0.45)
     }
 }
 

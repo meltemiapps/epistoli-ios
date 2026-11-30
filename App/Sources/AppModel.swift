@@ -4,6 +4,7 @@ import EpistoliCore
 import KeyExchange
 import Messaging
 import Security
+import SealedCrypto
 import SealedStorage
 
 @MainActor @Observable
@@ -11,6 +12,8 @@ final class AppModel {
     enum Phase: Equatable {
         case failed(String)
         case onboarding
+        /// The app was deleted and installed again, and the old key is still in the Keychain.
+        case welcomeBack
         case ready
     }
 
@@ -27,34 +30,63 @@ final class AppModel {
     fileprivate(set) var backupStatus: KeyBackupLedger.Status = .none
     /// Ask "Back up now?" (after a new contact or key).
     var offerBackup = false
-    private let env: AppEnvironment?
+    private var env: AppEnvironment?
+    /// Opens the stores again after "Erase key from this device".
+    private let makeEnvironment: () throws -> AppEnvironment
+    /// Per-install preferences ("backup.offeredOnce"); tests pass their own.
+    private let defaults: UserDefaults
     private var messenger: Messenger?
     private var receiving: Task<Void, Never>?
 
-    init(environment: () throws -> AppEnvironment = AppEnvironment.live) {
-        var env: AppEnvironment?
-        var identity: Identity?
-        var contacts: [Contact] = []
-        var phase = Phase.onboarding
+    init(environment: @escaping () throws -> AppEnvironment = AppEnvironment.live, defaults: UserDefaults = .standard) {
+        makeEnvironment = environment
+        self.defaults = defaults
+        phase = .onboarding
+        open()
+    }
+
+    /// Opens the stores and decides the launch screen (`LaunchState`).
+    private func open() {
+        env = nil
+        identity = nil
+        contacts = []
+        conversations = []
+        foundBackup = nil
         do {
-            let opened = try environment()
-            identity = try opened.identities.load()
-            contacts = try opened.contacts.all()
+            let opened = try makeEnvironment()
+            let identity = try opened.identities.load()
+            // A key with the database already there is an install from before the marker existed,
+            // not a reinstall: mark it, so updating the app doesn't ask "Welcome back".
+            if identity != nil, opened.databaseExisted, !opened.installMarker.exists, !opened.installMarker.isPending {
+                try opened.installMarker.write()
+            }
             env = opened
-            phase = identity == nil ? .onboarding : .ready
+            self.identity = identity
+            contacts = try opened.contacts.all()
+            switch LaunchState(hasMarker: opened.installMarker.exists, hasKey: identity != nil) {
+            case .onboarding: phase = .onboarding
+            case .welcomeBack:
+                try opened.installMarker.markPending()
+                phase = .welcomeBack
+            case .ready: phase = .ready
+            }
         } catch {
             phase = .failed(String(describing: error))
         }
-        self.env = env
-        self.identity = identity
-        self.contacts = contacts
-        self.phase = phase
         makeMessenger()
         refreshBackupStatus()
     }
 
+    /// Onboarding or a restore finished: this install is set up.
+    private func becomeReady() throws {
+        try env?.installMarker.write()
+        phase = .ready
+        makeMessenger()
+        startReceiving()
+    }
+
     private func makeMessenger() {
-        guard let env, let identity, let transport = try? env.transport(for: identity) else { messenger = nil; return }
+        guard phase == .ready, let env, let identity, let transport = try? env.transport(for: identity) else { messenger = nil; return }
         messenger = Messenger(identity: identity, contacts: env.contacts, store: env.conversations, transport: transport)
         reloadConversations()
         if let cloud = transport as? CloudKitTransport {
@@ -78,9 +110,18 @@ final class AppModel {
         } else {
             identity = try env.identities.create(displayName: name)
         }
-        phase = .ready
-        makeMessenger()
-        startReceiving()
+        try becomeReady()
+    }
+
+    /// Welcome back › Use the key on this device: the same key and fingerprint, but the contacts
+    /// and chats were deleted with the app. The backup ledger is from the earlier install and
+    /// describes contacts this install doesn't have, so it is cleared: otherwise Settings would
+    /// say "contacts changed since" the old backup date when nothing was changed, only deleted.
+    func useExistingKey() throws {
+        guard let env, phase == .welcomeBack else { return }
+        try env.ledger.clear()
+        refreshBackupStatus()
+        try becomeReady()
     }
 
     /// Where the key that wraps the database key and the identity key actually lives, read back
@@ -319,8 +360,8 @@ extension AppModel {
         switch backupStatus {
         case .outOfDate: offerBackup = true
         case .none:
-            if !UserDefaults.standard.bool(forKey: "backup.offeredOnce") {
-                UserDefaults.standard.set(true, forKey: "backup.offeredOnce")
+            if !defaults.bool(forKey: Self.offeredOnceKey) {
+                defaults.set(true, forKey: Self.offeredOnceKey)
                 offerBackup = true
             }
         case .upToDate: break
@@ -335,19 +376,71 @@ extension AppModel {
         foundBackup = await Task.detached { try? await store.fetch() }.value
     }
 
-    /// Restores the found backup: same key, mailbox, address and contacts as the old phone. The
-    /// key is wrapped by this phone's Secure Enclave key. Argon2 takes about a second.
-    func restoreBackup(passphrase: String) async throws {
-        guard let env, let sealed = foundBackup else { throw KeyBackupError.noBackup }
-        let contents = try await Task.detached { try KeyBackup.open(sealed, passphrase: passphrase) }.value
+    /// The sealed backup in iCloud. Throws `KeyBackupError.noBackup` if there is none.
+    func fetchBackup() async throws -> Data {
+        guard let env else { throw KeyBackupError.noBackup }
+        let store = env.backups
+        guard let sealed = try await Task.detached(operation: { try await store.fetch() }).value else { throw KeyBackupError.noBackup }
+        return sealed
+    }
+
+    /// Opens a backup with its passphrase. Argon2 takes about a second, so it runs off the main thread.
+    func openBackup(_ sealed: Data, passphrase: String) async throws -> KeyBackupContents {
+        try await Task.detached { try KeyBackup.open(sealed, passphrase: passphrase) }.value
+    }
+
+    /// Whether restoring `contents` would replace this phone's key with a different one, so
+    /// contacts would see a key change. `false` when there is no key yet.
+    func restoreChangesKey(_ contents: KeyBackupContents) -> Bool {
+        guard let identity else { return false }
+        let restored = try? SealedCrypto.publicKey(of: PGPPrivateKey(data: contents.privateKey)).fingerprint
+        return restored != identity.fingerprint
+    }
+
+    /// Restores opened backup contents: same key, mailbox, address and contacts as when it was
+    /// made. The key is wrapped by this phone's Secure Enclave key. Contacts here are replaced;
+    /// chats stay. Afterwards the backup is up to date, dated when it was made.
+    func restore(_ contents: KeyBackupContents) throws {
+        guard let env else { throw KeyBackupError.noBackup }
+        stopMessaging()
+        // If the restore fails, keep messaging with whatever key is in place.
+        defer { if phase == .ready, messenger == nil { makeMessenger(); startReceiving() } }
         identity = try KeyBackup.restore(contents, identities: env.identities, contacts: env.contacts)
         try reloadContacts()
-        if let restored = try currentBackupContents() { try env.ledger.record(restored) }
+        if let restored = try currentBackupContents() { try env.ledger.record(restored, at: contents.createdAt) }
         foundBackup = nil
         refreshBackupStatus()
-        phase = .ready
-        makeMessenger()
-        startReceiving()
+        reloadConversations()
+        try becomeReady()
+    }
+
+    /// Onboarding: restores the backup found by `lookForBackup`.
+    func restoreBackup(passphrase: String) async throws {
+        guard let sealed = foundBackup else { throw KeyBackupError.noBackup }
+        try restore(try await openBackup(sealed, passphrase: passphrase))
+    }
+
+    /// Settings › Erase key from this device: only while the backup is up to date, so the key and
+    /// contacts can be restored. Deletes the key, the Secure Enclave wrapping key, the database
+    /// and the install marker, then starts again at onboarding.
+    func eraseFromDevice() throws {
+        guard let env else { return }
+        guard case .upToDate = backupStatus else { throw EraseError.backupNotUpToDate }
+        stopMessaging()
+        try env.eraseFromDevice()
+        defaults.removeObject(forKey: Self.offeredOnceKey)   // as on a new install
+        self.env = nil
+        open()
+    }
+
+    enum EraseError: Error { case backupNotUpToDate }
+
+    static let offeredOnceKey = "backup.offeredOnce"
+
+    private func stopMessaging() {
+        receiving?.cancel()
+        receiving = nil
+        messenger = nil
     }
 
     func skipRestore() { foundBackup = nil }

@@ -71,11 +71,13 @@ struct SettingsView: View {
     }
 }
 
-/// Settings › Your key › Backup: status, Back up now, Change passphrase, Delete backup.
+/// Settings › Your key › Backup: status, Back up now, Change passphrase, Restore, Delete backup,
+/// Erase key from this device.
 struct BackupCard: View {
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
     @State private var confirmingDelete = false
+    @State private var confirmingErase = false
     @State private var working = false
     @State private var message: String?
 
@@ -114,6 +116,17 @@ struct BackupCard: View {
                     .disabled(working)
                     .accessibilityIdentifier("settings.backup.delete")
             }
+            Button("Restore from backup…") { router.open(.restoreBackup) }
+                .buttonStyle(SoftButtonStyle())
+                .accessibilityIdentifier("settings.backup.restore")
+            Button("Erase key from this device…") { confirmingErase = true }
+                .buttonStyle(DestructiveButtonStyle())
+                .disabled(!upToDate || working)
+                .accessibilityIdentifier("settings.backup.erase")
+            if !upToDate {
+                Text("Erasing is possible once your backup is up to date, so your key and contacts can be restored.")
+                    .font(.system(size: 12)).opacity(0.88)
+            }
             if let message { Text(message).font(.system(size: 13, weight: .semibold)) }
             Text("The backup holds your key, name and contacts with their keys, not your messages. A new or reset phone signed in to the same iCloud account can restore it with your passphrase.")
                 .font(.system(size: 12)).opacity(0.88)
@@ -134,6 +147,16 @@ struct BackupCard: View {
         } message: {
             Text("It's removed from your iCloud. Your key stays on this phone, but a new phone will get a new key unless you back up again.")
         }
+        .confirmationDialog("Erase your key from this device?", isPresented: $confirmingErase, titleVisibility: .visible) {
+            Button("Continue", role: .destructive) { router.open(.eraseKey) }
+                .accessibilityIdentifier("settings.backup.confirmErase")
+        } message: {
+            Text("Your key, contacts and chats are deleted from this device. You'll need your backup passphrase to restore them.")
+        }
+    }
+
+    private var upToDate: Bool {
+        if case .upToDate = model.backupStatus { true } else { false }
     }
 }
 

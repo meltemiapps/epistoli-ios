@@ -15,6 +15,8 @@ enum Route: Hashable {
     case acknowledgements
     case acknowledgement(Acknowledgement)
     case keyBackup(KeyBackupView.Mode)
+    case restoreBackup
+    case eraseKey
 }
 
 /// The navigation path, shared so any page can open another or return to the list.
@@ -44,6 +46,8 @@ struct RootView: View {
                     .appScreen()
             case .onboarding:
                 OnboardingView()
+            case .welcomeBack:
+                WelcomeBackView()
             case .ready:
                 MainView()
             }
@@ -110,6 +114,8 @@ struct RouteView: View {
         case .acknowledgements: AcknowledgementsView()
         case .acknowledgement(let entry): AcknowledgementDetailView(entry: entry)
         case .keyBackup(let mode): KeyBackupView(mode: mode)
+        case .restoreBackup: RestoreFromBackupView()
+        case .eraseKey: EraseKeyView()
         }
     }
 }
