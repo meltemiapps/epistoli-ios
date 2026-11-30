@@ -89,6 +89,12 @@ final class EraseRestoreDemo: XCTestCase {
         let knob = toggle.switches.firstMatch
         (knob.exists ? knob : toggle).tap()
         tap("backup.save")
+        // Check your words: typed again, in capitals (iOS autocapitalisation must not matter).
+        XCTAssertTrue(element("backup.check").waitForExistence(timeout: 10))
+        XCTAssertFalse(element("backup.done").exists, "backed up before the words were checked")
+        element("backup.check").tap()
+        element("backup.check").typeText(passphrase.uppercased())
+        tap("backup.checkSave")
         XCTAssertTrue(element("backup.done").waitForExistence(timeout: 60))
         tap("header.back")
         waitForText("Backed up")
@@ -114,7 +120,7 @@ final class EraseRestoreDemo: XCTestCase {
         XCTAssertTrue(element("restore.error").waitForExistence(timeout: 60))
         element("restore.passphrase").tap()
         element("restore.passphrase").typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40))
-        restore(with: passphrase)
+        restore(with: passphrase.capitalized.replacingOccurrences(of: " ", with: "  "))   // capitals and double spaces
         openSettings()
         XCTAssertEqual(fingerprint(), print, "the restore brought back a different key")
         scrollTo("settings.backup.status")
@@ -139,7 +145,7 @@ final class EraseRestoreDemo: XCTestCase {
 
         // Settings › Restore from backup… with the same key: no key-change warning, still up to date.
         tap("settings.backup.restore")
-        restore(with: passphrase)
+        restore(with: passphrase.replacingOccurrences(of: " ", with: "-"))   // hyphens between the words
         XCTAssertTrue(element("restore.done").waitForExistence(timeout: 60))
         XCTAssertFalse(element("restore.confirmKeyChange").exists)
         tap("restore.finish")

@@ -2,7 +2,8 @@ import SwiftUI
 import KeyExchange
 
 /// Settings › Your key › Back up now / Change passphrase. The passphrase is used once, to seal the
-/// backup, and never stored: not in the Keychain, not on disk, not in iCloud.
+/// backup, and never stored: not in the Keychain, not on disk, not in iCloud. A new passphrase is
+/// typed again from the written copy ("Check your words") before anything goes to iCloud.
 struct KeyBackupView: View {
     enum Mode: Hashable {
         /// The first backup: choose a passphrase.
@@ -25,8 +26,10 @@ struct KeyBackupView: View {
     @State private var choice = Choice.words
     @State private var words = Passphrase.generate()
     @State private var own = ""
-    @State private var ownAgain = ""
     @State private var existing = ""
+    /// The chosen passphrase while "Check your words" asks for it again.
+    @State private var checking: String?
+    @State private var check = ""
     @State private var wroteItDown = false
     @State private var working = false
     @State private var error: String?
@@ -47,7 +50,7 @@ struct KeyBackupView: View {
             return existing.isEmpty ? nil : existing
         case .create, .changePassphrase:
             if choice == .words { return wroteItDown ? words : nil }
-            guard Passphrase.isAcceptable(own), Passphrase.normalized(own) == Passphrase.normalized(ownAgain), wroteItDown else { return nil }
+            guard Passphrase.isAcceptable(own), wroteItDown else { return nil }
             return own
         }
     }
@@ -58,18 +61,29 @@ struct KeyBackupView: View {
                 Note(systemImage: "checkmark.icloud", text: "Backed up. A new or reset phone signed in to the same iCloud account can restore your key and contacts with your passphrase.")
                     .accessibilityIdentifier("backup.done")
                 Button("Done") { dismiss() }.buttonStyle(AccentButtonStyle())
+            } else if let chosen = checking {
+                checkForm
+                errorNote
+                Button { save(chosen) } label: {
+                    HStack(spacing: 8) {
+                        if working { ProgressView().tint(.white) }
+                        Text(mode == .changePassphrase ? "Check and change passphrase" : "Check and back up")
+                    }
+                }
+                .buttonStyle(AccentButtonStyle())
+                .disabled(check.isEmpty || working)
+                .accessibilityIdentifier("backup.checkSave")
+                Button("Back") { checking = nil; check = ""; error = nil }
+                    .buttonStyle(SoftButtonStyle())
+                    .disabled(working)
+                    .accessibilityIdentifier("backup.checkBack")
             } else {
                 switch mode {
                 case .update: updateForm
                 case .create, .changePassphrase: chooseForm
                 }
-                if let error {
-                    Text(error).font(.system(size: 14, weight: .semibold))
-                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(red: 120 / 255, green: 20 / 255, blue: 20 / 255).opacity(0.45), in: .rect(cornerRadius: 16))
-                        .accessibilityIdentifier("backup.error")
-                }
-                Button(action: save) {
+                errorNote
+                Button(action: next) {
                     HStack(spacing: 8) {
                         if working { ProgressView().tint(.white) }
                         Text(mode == .changePassphrase ? "Change passphrase" : "Back up now")
@@ -82,14 +96,33 @@ struct KeyBackupView: View {
         }
     }
 
+    @ViewBuilder private var errorNote: some View {
+        if let error {
+            Text(error).font(.system(size: 14, weight: .semibold))
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(red: 120 / 255, green: 20 / 255, blue: 20 / 255).opacity(0.45), in: .rect(cornerRadius: 16))
+                .accessibilityIdentifier("backup.error")
+        }
+    }
+
+    @ViewBuilder private var checkForm: some View {
+        Card(spacing: 10) {
+            Text("Check your words").font(.system(size: 16, weight: .semibold))
+            Text("Type your passphrase again from what you wrote down, not from memory. Nothing is backed up until it matches.")
+                .font(.system(size: 14)).lineSpacing(2).opacity(0.95)
+            PassphraseField(prompt: "Your passphrase", text: $check, identifier: "backup.check",
+                            accessibilityLabel: "Passphrase again", onSubmit: { if let chosen = checking { save(chosen) } })
+            Text(checking.map(Passphrase.isWordPassphrase) == true
+                 ? "Capitals, extra spaces and hyphens between the words don't matter."
+                 : "Your own passphrase must match exactly, including capitals.")
+                .font(.system(size: 12)).opacity(0.88)
+        }
+    }
+
     @ViewBuilder private var updateForm: some View {
         Card(spacing: 10) {
             Text("Your backup passphrase").font(.system(size: 16, weight: .semibold))
-            SecureField("", text: $existing, prompt: Text("Passphrase").foregroundStyle(.white.opacity(0.7)))
-                .font(.system(size: 16)).textContentType(.password).autocorrectionDisabled().textInputAutocapitalization(.never)
-                .fieldStyle()
-                .accessibilityLabel("Backup passphrase")
-                .accessibilityIdentifier("backup.existing")
+            PassphraseField(prompt: "Passphrase", text: $existing, identifier: "backup.existing", accessibilityLabel: "Backup passphrase")
             Text("Your contacts and keys are sealed again with the same passphrase and replace the backup in your iCloud.")
                 .font(.system(size: 13)).opacity(0.9)
         }
@@ -123,22 +156,14 @@ struct KeyBackupView: View {
                     .accessibilityIdentifier("backup.words")
                 Button("Suggest other words") { words = Passphrase.generate() }
                     .buttonStyle(SoftButtonStyle(height: 40))
-                Text("Six random words from a list of 7,776. Type them with spaces between, in this order.")
+                Text("Six random words from a list of 7,776. Type them in this order; capitals and extra spaces don't matter.")
                     .font(.system(size: 12)).opacity(0.88)
             }
         case .own:
             Card(spacing: 10) {
                 Text("Choose a passphrase").font(.system(size: 16, weight: .semibold))
-                SecureField("", text: $own, prompt: Text("At least \(Passphrase.minimumLength) characters").foregroundStyle(.white.opacity(0.7)))
-                    .font(.system(size: 16)).textContentType(.newPassword).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    .fieldStyle()
-                    .accessibilityLabel("New passphrase")
-                    .accessibilityIdentifier("backup.own")
-                SecureField("", text: $ownAgain, prompt: Text("Type it again").foregroundStyle(.white.opacity(0.7)))
-                    .font(.system(size: 16)).textContentType(.newPassword).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    .fieldStyle()
-                    .accessibilityLabel("Passphrase again")
-                    .accessibilityIdentifier("backup.ownAgain")
+                PassphraseField(prompt: "At least \(Passphrase.minimumLength) characters", text: $own, isNew: true,
+                                identifier: "backup.own", accessibilityLabel: "New passphrase")
                 Text(ownHint).font(.system(size: 12, weight: .semibold)).opacity(0.9)
             }
         }
@@ -163,12 +188,23 @@ struct KeyBackupView: View {
     private var ownHint: String {
         let length = Passphrase.normalized(own).count
         if length < Passphrase.minimumLength { return "\(length) of \(Passphrase.minimumLength) characters" }
-        if !ownAgain.isEmpty && Passphrase.normalized(own) != Passphrase.normalized(ownAgain) { return "The two don't match yet" }
         return "Long enough"
     }
 
-    private func save() {
+    /// Back up now with the existing passphrase saves at once (it must open the backup in iCloud);
+    /// a new passphrase goes to "Check your words" first.
+    private func next() {
         guard let passphrase, !working else { return }
+        error = nil
+        if mode == .update { save(passphrase) } else { check = ""; checking = passphrase }
+    }
+
+    private func save(_ passphrase: String) {
+        guard !working else { return }
+        if checking != nil, !Passphrase.matches(check, passphrase) {
+            error = "That doesn't match the passphrase you chose. Compare it with your written copy word by word, or go back and look again."
+            return
+        }
         working = true
         error = nil
         Task {
@@ -176,6 +212,7 @@ struct KeyBackupView: View {
             do {
                 try await model.backUp(passphrase: passphrase, checkingExisting: mode == .update)
                 done = true
+                checking = nil
             } catch {
                 self.error = AppModel.describe(backupError: error)
             }
@@ -197,12 +234,8 @@ struct RestoreBackupCard: View {
                 .font(.system(size: 17, weight: .semibold))
             Text("Restore it to keep the same key and contacts: your family won't see a key change, and nobody needs to scan your code again.")
                 .font(.system(size: 14)).lineSpacing(2).opacity(0.95)
-            SecureField("", text: $passphrase, prompt: Text("Backup passphrase").foregroundStyle(.white.opacity(0.7)))
-                .font(.system(size: 16)).textContentType(.password).autocorrectionDisabled().textInputAutocapitalization(.never)
-                .submitLabel(.go).onSubmit(restore)
-                .fieldStyle()
-                .accessibilityLabel("Backup passphrase")
-                .accessibilityIdentifier("restore.passphrase")
+            PassphraseField(prompt: "Backup passphrase", text: $passphrase, identifier: "restore.passphrase",
+                            accessibilityLabel: "Backup passphrase", onSubmit: restore)
             if let error {
                 Text(error).font(.system(size: 14, weight: .semibold)).accessibilityIdentifier("restore.error")
             }

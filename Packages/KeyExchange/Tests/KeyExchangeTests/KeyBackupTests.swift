@@ -75,8 +75,10 @@ private func mariasPhone() throws -> (Phone, Identity) {
     @Test func tamperedBackupIsRejected() throws {
         let (phone, maria) = try mariasPhone()
         let sealed = try KeyBackup.seal(KeyBackupContents(identity: maria, contacts: try phone.contacts.all()), passphrase: passphrase)
-        // Flip one bit at several places: the key derivation parameters, the middle and the end.
-        for offset in [8, sealed.count / 2, sealed.count - 1] {
+        // Flip one bit at several places: the header's magic and version, the key derivation
+        // parameters (byte 8 of the OpenPGP message, after the 5-byte header), the middle and the end.
+        let header = KeyBackup.magic.count + 1
+        for offset in [0, header - 1, header + 8, sealed.count / 2, sealed.count - 1] {
             var tampered = sealed
             tampered[offset] ^= 0x01
             #expect(throws: KeyBackupError.self) { try KeyBackup.open(tampered, passphrase: passphrase) }
@@ -106,8 +108,10 @@ private func mariasPhone() throws -> (Phone, Identity) {
         for key in contacts.flatMap(\.keys) {
             #expect(sealed.range(of: key.publicKey.prefix(32)) == nil, "a contact's public key appears in the sealed backup")
         }
-        // It is an OpenPGP message: a v6 SKESK packet (Argon2) first, and no JSON anywhere.
-        #expect(sealed.first == 0xC3)
+        // The header (EPKB, normalisation v1), then an OpenPGP message: a v6 SKESK packet (Argon2)
+        // first, and no JSON anywhere.
+        #expect(sealed.prefix(5) == KeyBackup.magic + [Passphrase.Normalization.v1.rawValue])
+        #expect(sealed.dropFirst(5).first == 0xC3)
         #expect(sealed.range(of: Data("\"displayName\"".utf8)) == nil)
         // Padded: a backup with no contacts is the same size bucket as one with two.
         let empty = try KeyBackup.seal(KeyBackupContents(identity: maria, contacts: []), passphrase: passphrase)
@@ -243,5 +247,127 @@ private func mariasPhone() throws -> (Phone, Identity) {
         #expect(again.keys.count == 1)
         try phone.contacts.setBlocked(contact.id, false)
         #expect(try phone.contacts.contact(id: contact.id)?.isBlocked == false)
+    }
+}
+
+/// 1.0.0 (4): a restore failed with "wrong passphrase" although the right six words were typed,
+/// because autocapitalisation, autocorrect, smart punctuation or a double space changed the bytes.
+@Suite struct PassphraseNormalizationTests {
+    private let words = "harbor lantern velvet candle ripple pebble"
+
+    private func sealed(_ passphrase: String, _ normalization: Passphrase.Normalization = .current) throws -> (Data, KeyBackupContents) {
+        let (phone, maria) = try mariasPhone()
+        let contents = KeyBackupContents(identity: maria, contacts: try phone.contacts.all())
+        return (try KeyBackup.seal(contents, passphrase: passphrase, normalization: normalization), contents)
+    }
+
+    @Test func sixWordsAreLowercasedAndJoinedWithSingleSpaces() {
+        let expected = words
+        for typed in ["Harbor lantern velvet candle ripple pebble",
+                      "HARBOR LANTERN VELVET CANDLE RIPPLE PEBBLE",
+                      "  harbor  lantern   velvet\tcandle ripple pebble \n",
+                      "harbor-lantern-velvet-candle-ripple-pebble",
+                      "harbor\nlantern\nvelvet\ncandle\nripple\npebble",
+                      "Harbor\u{2014}lantern\u{2013}velvet \u{2011}candle\u{00A0}ripple\u{2010}pebble"] {
+            #expect(Passphrase.normalized(typed) == expected, "\(typed.debugDescription)")
+            #expect(Passphrase.isWordPassphrase(typed))
+            #expect(Passphrase.matches(typed, words))
+        }
+        // EFF's hyphenated words match with a hyphen, a space or nothing else changed.
+        #expect(Passphrase.isWordPassphrase("T-Shirt yo-yo drop-down felt-tip velvet candle"))
+        #expect(Passphrase.normalized("T-Shirt yo-yo drop-down felt-tip velvet candle")
+                == Passphrase.normalized("t shirt yo yo drop down felt tip velvet candle"))
+        // Five or seven words, or a word not in the list, are free text.
+        #expect(!Passphrase.isWordPassphrase("harbor lantern velvet candle ripple"))
+        #expect(!Passphrase.isWordPassphrase(words + " olive"))
+        #expect(!Passphrase.isWordPassphrase("harbor lanturn velvet candle ripple pebble"))
+    }
+
+    @Test func freeTextKeepsCaseAndInnerSpacesButNotSmartPunctuation() {
+        #expect(Passphrase.normalized("  Kalimera Thessaloniki 2026 ") == "Kalimera Thessaloniki 2026")
+        #expect(Passphrase.normalized("Kalimera  Thessaloniki") == "Kalimera  Thessaloniki")
+        #expect(Passphrase.normalized("Don\u{2019}t \u{201C}panic\u{201D} \u{2013} 42\u{2014}ok") == "Don't \"panic\" - 42--ok")
+        #expect(!Passphrase.matches("kalimera thessaloniki 2026", "Kalimera Thessaloniki 2026"))
+        // Composed and decomposed Greek accents are the same passphrase.
+        #expect(Passphrase.matches("Καλημέρα Θεσσαλονίκη", "Καλημε\u{301}ρα Θεσσαλονι\u{301}κη"))
+        // Legacy: trim and NFC only.
+        #expect(Passphrase.normalized(" Harbor  lantern ", .legacy) == "Harbor  lantern")
+    }
+
+    @Test func newBackupRestoresWhenTypedWithCapitalsSpacesHyphensNewlinesOrSmartPunctuation() throws {
+        let (backup, contents) = try sealed(words)
+        #expect(backup.starts(with: KeyBackup.magic + [Passphrase.Normalization.v1.rawValue]))
+        for typed in ["Harbor Lantern Velvet Candle Ripple Pebble",
+                      "harbor  lantern velvet  candle ripple pebble ",
+                      "harbor-lantern-velvet-candle-ripple-pebble",
+                      "harbor\nlantern velvet\ncandle ripple\npebble",
+                      "Harbor\u{2014}lantern\u{2013}velvet candle ripple pebble"] {
+            #expect(try KeyBackup.open(backup, passphrase: typed) == contents, "\(typed.debugDescription)")
+        }
+        #expect(throws: KeyBackupError.wrongPassphraseOrDamaged) {
+            try KeyBackup.open(backup, passphrase: "harbor lantern velvet candle ripple olive")
+        }
+    }
+
+    @Test func newFreeTextBackupRestoresWithSmartPunctuationAndStaysCaseSensitive() throws {
+        let (backup, contents) = try sealed("Don't panic -- it's 42!")
+        #expect(try KeyBackup.open(backup, passphrase: "Don\u{2019}t panic \u{2014} it\u{2019}s 42!") == contents)
+        #expect(try KeyBackup.open(backup, passphrase: " Don't panic -- it's 42! ") == contents)
+        #expect(throws: KeyBackupError.wrongPassphraseOrDamaged) { try KeyBackup.open(backup, passphrase: "don't panic -- it's 42!") }
+        #expect(throws: KeyBackupError.wrongPassphraseOrDamaged) { try KeyBackup.open(backup, passphrase: "DON'T PANIC -- IT'S 42!") }
+    }
+
+    @Test func legacyBackupFromBuildsTwoAndThreeStillRestores() throws {
+        // As builds 2 and 3 wrote it: no header, the passphrase trimmed and NFC only.
+        let (backup, contents) = try sealed(words, .legacy)
+        #expect(backup.first == 0xC3)
+        #expect(try KeyBackup.open(backup, passphrase: words) == contents)
+        #expect(try KeyBackup.open(backup, passphrase: "  \(words)\n") == contents)
+        // Lowercase single-spaced words: the new form is the same text, so capitals now work too.
+        #expect(try KeyBackup.open(backup, passphrase: "Harbor Lantern Velvet Candle Ripple Pebble") == contents)
+
+        // Typed with a capital when it was made: only the legacy form matches.
+        let (capitalised, contents2) = try sealed("Harbor lantern velvet candle ripple pebble", .legacy)
+        #expect(try KeyBackup.open(capitalised, passphrase: "Harbor lantern velvet candle ripple pebble") == contents2)
+
+        // Free text made with a curly apostrophe (smart punctuation on): legacy form matches.
+        let (curly, contents3) = try sealed("Don\u{2019}t panic, it\u{2019}s 42", .legacy)
+        #expect(try KeyBackup.open(curly, passphrase: "Don\u{2019}t panic, it\u{2019}s 42") == contents3)
+        #expect(throws: KeyBackupError.wrongPassphraseOrDamaged) { try KeyBackup.open(curly, passphrase: "don\u{2019}t panic, it\u{2019}s 42") }
+    }
+
+    @Test func unknownHeaderVersionIsANewerAppNotAWrongPassphrase() throws {
+        var (backup, _) = try sealed(words)
+        backup[4] = 9
+        #expect(throws: KeyBackupError.unsupportedVersion(9)) { try KeyBackup.open(backup, passphrase: words) }
+        backup[4] = 0
+        #expect(throws: KeyBackupError.damaged) { try KeyBackup.open(backup, passphrase: words) }
+        #expect(throws: KeyBackupError.damaged) { try KeyBackup.open(KeyBackup.magic + [1], passphrase: words) }
+    }
+
+    @Test func wordsNotInTheListAreMarkedAsTheyAreTyped() {
+        #expect(Passphrase.unrecognizedWords(in: "") == [])
+        #expect(Passphrase.unrecognizedWords(in: "harbor lan") == [])            // still typing "lantern"
+        #expect(Passphrase.unrecognizedWords(in: "harbor lanturn") == [2])       // no list word starts with it
+        #expect(Passphrase.unrecognizedWords(in: "harbor lanturn velvet ") == [2])
+        #expect(Passphrase.unrecognizedWords(in: "Harbor Lantern velvet candel ripple pebble") == [4])
+        #expect(Passphrase.unrecognizedWords(in: "harbor t-") == [])             // the middle of t-shirt
+        #expect(Passphrase.unrecognizedWords(in: "harbor t-shirt velvet") == [])
+        #expect(Passphrase.unrecognizedWords(in: "harbor t shirt velvet") == [])
+        // Free text isn't marked: digits or symbols, one word, or mostly words not in the list.
+        #expect(Passphrase.unrecognizedWords(in: "my dog rex 2019") == [])
+        #expect(Passphrase.unrecognizedWords(in: "kalimeraaaa") == [])
+        #expect(Passphrase.unrecognizedWords(in: "the quick brown fox ") == [])
+        #expect(Passphrase.unrecognizedWords(in: "Καλημέρα Θεσσαλονίκη") == [])
+    }
+
+    @Test func generatedPassphrasesAreWordPassphrasesAndUnchangedByNormalisation() {
+        var rng = SystemRandomNumberGenerator()
+        for _ in 0..<200 {
+            let generated = Passphrase.generate(using: &rng)
+            #expect(Passphrase.isWordPassphrase(generated), "\(generated)")
+            #expect(Passphrase.unrecognizedWords(in: generated) == [])
+            #expect(Passphrase.matches(generated.uppercased(), generated))
+        }
     }
 }
