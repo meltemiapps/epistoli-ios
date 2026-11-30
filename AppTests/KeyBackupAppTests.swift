@@ -28,7 +28,7 @@ import SealedStorage
             let env = try AppEnvironment.make(service: service, wrapperTag: tag, databaseURL: directory.appendingPathComponent("store.sqlite"),
                                               loopbackRoot: sharedRoot)
             self.env = env
-            model = AppModel { env }
+            model = AppModel(environment: { env }, defaults: UserDefaults(suiteName: "tests.backup.\(id)")!)
         }
 
         func tearDown() {
@@ -36,6 +36,7 @@ import SealedStorage
                 try? env.secrets.delete(account)
             }
             SecureEnclaveKeyWrapper.deleteKey(tag: tag)
+            UserDefaults.standard.removePersistentDomain(forName: service)
             try? FileManager.default.removeItem(at: directory)
         }
     }

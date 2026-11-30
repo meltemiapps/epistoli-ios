@@ -26,3 +26,4 @@ Things that cannot be proven in the simulator or CI. Each item names the evidenc
 - [ ] **Key-change warning before sending, in a chat.** With the key-change banner showing in a chat, the first send asks "Send anyway"; Cancel keeps the draft unsent.
 - [ ] **Two-device CloudKit exchange (section 5).** Follow the device test plan in `docs/CLOUDKIT.md`: the iPhone as chat owner and the iPad as participant, on two different Apple IDs.
 - [ ] Notification permission is asked when a chat is first opened, not at launch. Alerts say only "New message" (section 5).
+- [ ] **Reinstall, Welcome back, restore and erase (key backup).** Follow `docs/CLOUDKIT.md` › "Device test plan", steps 18–23: delete and reinstall shows Welcome back with the same fingerprint (not the chats list); Settings › Backup › Restore from backup… and Erase key from this device… behave as described there. `UITests/EraseRestoreDemo.swift` covers the same flow on a simulator (loopback transport).
