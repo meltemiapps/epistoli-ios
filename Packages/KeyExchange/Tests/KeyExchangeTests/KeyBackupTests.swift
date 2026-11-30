@@ -351,6 +351,7 @@ private func mariasPhone() throws -> (Phone, Identity) {
         #expect(Passphrase.unrecognizedWords(in: "harbor lanturn") == [2])       // no list word starts with it
         #expect(Passphrase.unrecognizedWords(in: "harbor lanturn velvet ") == [2])
         #expect(Passphrase.unrecognizedWords(in: "Harbor Lantern velvet candel ripple pebble") == [4])
+        #expect(Passphrase.unrecognizedWords(in: "harbor lanturn velvet candel rippel pebble") == [2, 4, 5])
         #expect(Passphrase.unrecognizedWords(in: "harbor t-") == [])             // the middle of t-shirt
         #expect(Passphrase.unrecognizedWords(in: "harbor t-shirt velvet") == [])
         #expect(Passphrase.unrecognizedWords(in: "harbor t shirt velvet") == [])
