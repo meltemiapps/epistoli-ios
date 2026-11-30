@@ -314,7 +314,8 @@ public enum Passphrase {
         func mayBecomeAWord(_ word: String) -> Bool {
             Self.words.contains { $0.hasPrefix(last == "-" ? word + "-" : word) }
         }
-        let finished = typingLast ? words.dropLast() : words[...]
+        // A last word that is already a list word counts as finished ("… rippel pebble").
+        let finished = typingLast && !wordSet.contains(words.last!) ? words.dropLast() : words[...]
         guard !finished.isEmpty, finished.filter(wordSet.contains).count * 2 >= finished.count else { return [] }
         return words.indices.filter { index in
             !wordSet.contains(words[index]) && !(typingLast && index == words.count - 1 && mayBecomeAWord(words[index]))
