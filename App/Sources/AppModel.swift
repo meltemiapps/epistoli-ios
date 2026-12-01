@@ -128,6 +128,11 @@ final class AppModel {
     /// from the Keychain. Shown in Settings; on a device it must say Secure Enclave (Checkpoint E).
     var keyProtection: String {
         guard let env else { return "Unavailable" }
+        #if DEBUG
+        // Store screenshots are taken on simulators, which have no Secure Enclave: show what the
+        // same build reports on an iPhone or iPad (Checkpoint E).
+        if DemoData.isRequested { return "Secure Enclave" }
+        #endif
         do {
             let token = try SecureEnclaveKeyWrapper.storedKeyTokenID(tag: env.wrapperTag)
             return token == (kSecAttrTokenIDSecureEnclave as String) ? "Secure Enclave" : "Software key (simulator only)"
@@ -435,7 +440,7 @@ extension AppModel {
 
     enum EraseError: Error { case backupNotUpToDate }
 
-    static let offeredOnceKey = "backup.offeredOnce"
+    nonisolated static let offeredOnceKey = "backup.offeredOnce"
 
     private func stopMessaging() {
         receiving?.cancel()

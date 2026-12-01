@@ -56,6 +56,18 @@ struct AppEnvironment: Sendable {
             try? FileManager.default.removeItem(at: support.appendingPathComponent("install-marker"))
             try? FileManager.default.removeItem(at: cloudState)
         }
+        // App Store screenshots (DemoData): `-demo.data YES` starts again with fictional people,
+        // on a private loopback folder whatever TRANSPORT_KIND says, so nothing reaches iCloud.
+        if DemoData.isRequested {
+            let demoRoot = support.appendingPathComponent("DemoLoopback", isDirectory: true)
+            try make(service: service, wrapperTag: service + ".wrapping-key", databaseURL: databaseURL,
+                     loopbackRoot: demoRoot, cloudState: cloudState).eraseFromDevice()
+            try? FileManager.default.removeItem(at: demoRoot)
+            let demo = try make(service: service, wrapperTag: service + ".wrapping-key", databaseURL: databaseURL,
+                                loopbackRoot: demoRoot, cloudState: cloudState)
+            try DemoData.seed(into: demo)
+            return demo
+        }
         #endif
         return try make(service: service, wrapperTag: service + ".wrapping-key",
                         databaseURL: databaseURL,
