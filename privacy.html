@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy · Epistoli</title>
+<meta name="description" content="Epistoli's privacy policy: the developer collects no data. No accounts, analytics, tracking or advertising.">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon-256.png">
+</head>
+<body>
+<main>
+  <header class="site">
+    <img src="icon-256.png" alt="" width="72" height="72">
+    <div>
+      <p class="name">Επιστολή · Epistoli</p>
+      <p class="tagline">Private family messenger for iPhone and iPad</p>
+    </div>
+  </header>
+
+  <nav>
+    <a href="./">Home</a>
+    <a href="support.html">Support</a>
+    <a href="privacy.html" aria-current="page">Privacy</a>
+  </nav>
+
+  <section class="card">
+    <h1>Privacy policy</h1>
+    <p class="meta">Effective date: 1 December 2026</p>
+    <p>Epistoli is made by Meltemi Apps ("we"). This policy explains what happens to your information when you use the Epistoli app on iPhone or iPad.</p>
+    <p><strong>In short: we collect no data.</strong> There are no accounts, analytics, tracking or advertising. We don't run servers for the app, and we can't read your messages.</p>
+  </section>
+
+  <section class="card">
+    <h2>What we collect</h2>
+    <p>Nothing. The app doesn't send us your name, contacts, messages, photos, location, device identifiers or usage data. It contains no analytics, crash-reporting, advertising or tracking code, and it doesn't share data with anyone for advertising or tracking.</p>
+    <p>The only time we receive anything is when you choose to email us (see "Reports and support emails" below).</p>
+  </section>
+
+  <section class="card">
+    <h2>Where your messages and photos are kept</h2>
+    <p>Epistoli uses Apple's CloudKit to deliver and store chats in iCloud. We have no access to that data.</p>
+    <ul>
+      <li><strong>Chats:</strong> each chat is kept in the private iCloud storage of the person who started it, and shared only with the people in that chat through iCloud sharing. This includes messages, photos and files.</li>
+      <li><strong>Encryption:</strong> messages, photos and files are encrypted end to end with OpenPGP before they leave your device, so only the people in the chat can read them. PGP is on for every chat by default. If someone in a chat turns it off, everyone in the chat sees the change. New messages are then signed and protected in transit and by iCloud, but they're no longer end-to-end encrypted.</li>
+      <li><strong>Invitations:</strong> to tell a new member where a chat is, the app leaves a short invitation in CloudKit's public database. It's always encrypted to that person, holds no names, message text or Apple ID, and is deleted within 7 days.</li>
+      <li><strong>Key backup:</strong> if you back up your key, your key and contact list are encrypted on your device with your passphrase (for example, the six words the app suggests). The encrypted backup is then stored in your own private iCloud storage. Nobody can open it without the passphrase, including us. You can delete it in the app at any time.</li>
+    </ul>
+    <p>Apple's handling of iCloud data is covered by Apple's own privacy policy.</p>
+  </section>
+
+  <section class="card">
+    <h2>Your key stays on your device</h2>
+    <p>Your private key is created on your device and stored in the iOS Keychain, wrapped by a key held in the device's Secure Enclave. Contacts and chats are kept on the device in an encrypted database.</p>
+    <p>The private key leaves your device only inside the passphrase-encrypted backup described above, and only if you choose to make one.</p>
+  </section>
+
+  <section class="card">
+    <h2>Camera, photos and notifications</h2>
+    <ul>
+      <li><strong>Camera:</strong> used only to scan a contact's QR code. The image is processed on your device and isn't stored or sent anywhere.</li>
+      <li><strong>Photos:</strong> only the photos and files you choose to send, or a photo you pick as the background, are read.</li>
+      <li><strong>Notifications:</strong> if you allow them, iCloud sends a "New message" alert. The alert has fixed text and doesn't contain the message.</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>Reports and support emails</h2>
+    <p>If you report a contact or chat, the app opens a pre-filled email in your own email app, addressed to <a href="mailto:support@meltemiapps.co.uk">support@meltemiapps.co.uk</a>. You see everything before you send it, and you can change or delete any of it.</p>
+    <p>The email contains the contact's name as saved on your phone, their key fingerprint and the app version. It includes recent messages only if you choose to include them.</p>
+    <p>We use what you send only to deal with your report or question. We keep it only as long as we need to for that, and we never share it for advertising.</p>
+  </section>
+
+  <section class="card">
+    <h2>Deleting your data</h2>
+    <p>Because we hold none of your data, you control all of it:</p>
+    <ul>
+      <li><strong>Key:</strong> in the app, go to Settings › Backup › Erase key from this device.</li>
+      <li><strong>Everything on your device:</strong> delete the app.</li>
+      <li><strong>Data in iCloud:</strong> on iPhone or iPad, open Settings › [your name] › iCloud › Storage (or Manage Account Storage), then Epistoli › Delete Data.</li>
+    </ul>
+    <p>The <a href="support.html#delete">support page</a> has step-by-step instructions.</p>
+  </section>
+
+  <section class="card">
+    <h2>Children</h2>
+    <p>Epistoli is meant for families. We don't knowingly collect data from anyone, including children, because the app collects no data.</p>
+  </section>
+
+  <section class="card">
+    <h2>Changes and contact</h2>
+    <p>If this policy changes, we'll update this page and its effective date.</p>
+    <p>Questions: <a href="mailto:support@meltemiapps.co.uk">support@meltemiapps.co.uk</a></p>
+  </section>
+
+  <footer>© 2026 Meltemi Apps</footer>
+</main>
+</body>
+</html>

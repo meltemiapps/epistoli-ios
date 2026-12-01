@@ -1,0 +1,67 @@
+/* Epistoli: the app's Aegean background and glass cards, as plain static CSS. */
+:root {
+  --accent: #1E88E5;
+  --text: #ffffff;
+  --muted: rgba(255, 255, 255, 0.86);
+  --card: rgba(255, 255, 255, 0.13);
+  --card-border: rgba(255, 255, 255, 0.28);
+}
+
+* { box-sizing: border-box; }
+
+html { min-height: 100%; background: #0b2d4f; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--text);
+  font: 17px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  background:
+    radial-gradient(circle at 20% 15%, rgba(95, 195, 232, 0.75), transparent 45%),
+    radial-gradient(circle at 85% 85%, rgba(13, 59, 102, 0.9), transparent 50%),
+    linear-gradient(165deg, #2a86c4, #0b2d4f);
+  background-attachment: fixed;
+}
+
+main { max-width: 760px; margin: 0 auto; padding: 40px 20px 56px; }
+
+header.site { display: flex; align-items: center; gap: 16px; margin-bottom: 28px; }
+header.site img { width: 72px; height: 72px; border-radius: 16px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3); }
+header.site .name { font-size: 30px; font-weight: 700; line-height: 1.1; margin: 0; }
+header.site .tagline { margin: 4px 0 0; color: var(--muted); font-size: 15px; }
+
+nav { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 28px; }
+nav a {
+  color: var(--text); text-decoration: none; font-weight: 600; font-size: 15px;
+  padding: 8px 16px; border-radius: 999px;
+  background: var(--card); border: 1px solid var(--card-border);
+}
+nav a[aria-current="page"] { background: var(--accent); border-color: rgba(255, 255, 255, 0.45); }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: 22px;
+  padding: 22px 24px;
+  margin-bottom: 18px;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+h1 { font-size: 28px; margin: 0 0 6px; }
+h2 { font-size: 20px; margin: 0 0 10px; }
+h3 { font-size: 17px; margin: 18px 0 6px; }
+p, li { color: var(--muted); }
+p { margin: 0 0 12px; }
+p:last-child { margin-bottom: 0; }
+ul, ol { margin: 0 0 12px; padding-left: 22px; }
+li { margin-bottom: 6px; }
+strong { color: var(--text); }
+a { color: #bfe6ff; }
+.meta { font-size: 14px; color: var(--muted); }
+
+footer { margin-top: 30px; font-size: 14px; color: var(--muted); text-align: center; }
+
+@media (prefers-reduced-transparency: reduce) {
+  .card { backdrop-filter: none; -webkit-backdrop-filter: none; background: #123a5e; }
+}

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Support · Epistoli</title>
+<meta name="description" content="Help with Epistoli: adding contacts by QR code, backing up and restoring with six words, blocking and reporting, and deleting your data.">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon-256.png">
+</head>
+<body>
+<main>
+  <header class="site">
+    <img src="icon-256.png" alt="" width="72" height="72">
+    <div>
+      <p class="name">Επιστολή · Epistoli</p>
+      <p class="tagline">Private family messenger for iPhone and iPad</p>
+    </div>
+  </header>
+
+  <nav>
+    <a href="./">Home</a>
+    <a href="support.html" aria-current="page">Support</a>
+    <a href="privacy.html">Privacy</a>
+  </nav>
+
+  <section class="card">
+    <h1>Support</h1>
+    <p>Epistoli is a private messenger for families and close friends. There's no account to create. You add people by scanning their QR code in person, and messages are end-to-end encrypted with OpenPGP and kept in iCloud.</p>
+    <p>You need an iPhone or iPad signed in to iCloud. Each person needs their own device with Epistoli installed.</p>
+    <p>Can't find an answer here? Email <a href="mailto:support@meltemiapps.co.uk">support@meltemiapps.co.uk</a>.</p>
+  </section>
+
+  <section class="card" id="start">
+    <h2>Getting started</h2>
+    <ol>
+      <li>Open Epistoli and type the name your family will see.</li>
+      <li>Tap <strong>Create my key</strong>. Your key is made on your device and stays there.</li>
+      <li>Add your first contact (see below).</li>
+    </ol>
+  </section>
+
+  <section class="card" id="add-contact">
+    <h2>Adding a contact by QR code</h2>
+    <p>Do this together, in person, so each of you knows the key really belongs to the other.</p>
+    <ol>
+      <li>On the chats screen, tap the <strong>QR code</strong> button at the top.</li>
+      <li>One of you shows <strong>My code</strong>. The other taps <strong>Scan</strong> and points the camera at it.</li>
+      <li>Check the name and tap to add the contact.</li>
+      <li>Swap roles, so you each have the other's code.</li>
+    </ol>
+    <p>A contact added this way shows as <strong>Verified in person</strong>. If a contact's key ever changes (for example, they got a new phone without restoring a backup), Epistoli warns you. Scan their code again in person before you rely on it.</p>
+  </section>
+
+  <section class="card" id="backup">
+    <h2>Backing up and restoring with six words</h2>
+    <p>A backup lets you keep the same key and contacts on a new phone, or after deleting the app. Your family won't see a key change, and nobody needs to scan your code again. Messages aren't included in the backup.</p>
+    <h3>Back up</h3>
+    <ol>
+      <li>Go to <strong>Settings › Backup › Back up now</strong>.</li>
+      <li>Write down the <strong>six words</strong> the app suggests, in order, on paper. Or choose your own passphrase of at least 12 characters.</li>
+      <li>Tap <strong>Check your words</strong> and type them back, then confirm you've written them down.</li>
+    </ol>
+    <p>Your key and contacts are encrypted on your device with those words before they go to your own iCloud. <strong>Nobody can reset the passphrase or open the backup without it, not even us.</strong> Keep it somewhere safe, away from your phone.</p>
+    <p>Settings shows when you last backed up. It also tells you when contacts have changed since then, so you can back up again.</p>
+    <h3>Restore</h3>
+    <ol>
+      <li>On the new device, sign in to the same iCloud account and install Epistoli.</li>
+      <li>On the first screen, Epistoli shows <strong>A backup of your key was found</strong>. Type your six words (or your passphrase) and tap <strong>Restore my key</strong>.</li>
+      <li>If you deleted and reinstalled the app on the same device, you'll see <strong>Welcome back</strong> instead. Tap <strong>Restore from iCloud backup</strong>, type your words, then tap <strong>Restore from backup</strong>.</li>
+    </ol>
+  </section>
+
+  <section class="card" id="block-report">
+    <h2>Blocking and reporting</h2>
+    <h3>Block</h3>
+    <p>Open the contact's page, or the chat's <strong>…</strong> menu, and tap <strong>Block</strong>. Their messages and invitations are dropped without telling them. You can unblock them in the same place.</p>
+    <h3>Report</h3>
+    <p>Tap <strong>Report…</strong> in the same places. Epistoli opens a pre-filled email to <a href="mailto:support@meltemiapps.co.uk">support@meltemiapps.co.uk</a> in your own email app. The email includes the contact's name and key fingerprint, and recent messages only if you choose to include them. You can read and change everything before you send it. We aim to reply within two working days.</p>
+  </section>
+
+  <section class="card" id="delete">
+    <h2>Deleting your data</h2>
+    <p>We don't hold any of your data, so you can delete all of it yourself:</p>
+    <ol>
+      <li><strong>Erase your key:</strong> in Epistoli, go to <strong>Settings › Backup › Erase key from this device</strong>. This is available when your backup is up to date, so you can still restore later. To remove the backup too, tap <strong>Delete backup</strong> first.</li>
+      <li><strong>Delete the app:</strong> touch and hold the Epistoli icon, then tap <strong>Remove App › Delete App</strong>. This removes your contacts and chats from the device.</li>
+      <li><strong>Remove Epistoli data from iCloud:</strong> open the <strong>Settings</strong> app, tap your name, then <strong>iCloud › Storage</strong> (or <strong>Manage Account Storage</strong>), then <strong>Epistoli › Delete Data</strong>. This deletes the chats you started and your key backup. Copies of shared chats stay in the iCloud of whoever started them.</li>
+    </ol>
+  </section>
+
+  <section class="card" id="contact">
+    <h2>Contact</h2>
+    <p>Email <a href="mailto:support@meltemiapps.co.uk">support@meltemiapps.co.uk</a>. Please don't send your backup words or passphrase: we'll never ask for them.</p>
+  </section>
+
+  <footer>© 2026 Meltemi Apps · <a href="privacy.html">Privacy policy</a></footer>
+</main>
+</body>
+</html>
