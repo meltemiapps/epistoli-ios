@@ -13,6 +13,10 @@ BRAND_CLOUDKIT_CONTAINER = iCloud.com.meltemiapps.epistoli
 // Support: Report opens an email to this address (public, on the Meltemi Apps website).
 BRAND_SUPPORT_EMAIL = support@meltemiapps.co.uk
 
+// Terms: linked from onboarding ("By continuing you agree to the Terms"). `$()` keeps the
+// xcconfig parser from reading the `//` of the URL as a comment.
+BRAND_TERMS_URL = https:/$()/meltemiapps.github.io/epistoli-ios/terms.html
+
 // Transport: loopback (section 4, a shared folder for simulators) or cloudkit (section 5).
 // cloudkit needs a signed build with the iCloud and Push Notifications capabilities
 // (App/Epistoli.entitlements, docs/CLOUDKIT.md "Turning it on"); until then builds use loopback.

@@ -121,14 +121,18 @@ Every country and region **except France and China mainland**.
 
 ## Screenshots
 
-`docs/store/screenshots/`, captured by `scripts/store_screenshots.sh` with the fictional demo data (Debug builds only, `-demo.data YES`):
+These are the targets for the submission. They'll be recaptured after build 5 with `scripts/store_screenshots.sh` and the fictional demo data (Debug builds only, `-demo.data YES`):
 
-| # | Screen | iPhone 6.9" (1320 × 2868) | iPad 13" (2064 × 2752) |
-|---|---|---|---|
-| 1 | Chats list | `iphone/01-chats.png` | `ipad/01-chats.png` |
-| 2 | A conversation with a photo | `iphone/02-conversation.png` | `ipad/02-conversation.png` |
-| 3 | Add contact: My code (QR) | `iphone/03-my-code.png` | `ipad/03-my-code.png` |
-| 4 | Settings with the backup up to date | `iphone/04-settings-backup.png` | `ipad/04-settings-backup.png` |
-| 5 | Welcome back (restore after reinstalling) | `iphone/05-welcome-back.png` | `ipad/05-welcome-back.png` |
+| Display | Size (portrait) | Status |
+|---|---|---|
+| iPhone with Dynamic Island (medium display) | **1206 × 2622** (required) | to capture after build 5 on the existing "iPhone 17 Pro" simulator (1206 × 2622) |
+| iPad 13-inch | 2064 × 2752 | to recapture after build 5 |
 
-Settings in screenshot 4 shows the version of the build it was taken from (1.0.0 (3), from main). Retake it from the build-5 commit if the version number matters.
+The five screens, in order:
+1. Chats list (`01-chats`).
+2. A conversation with a photo (`02-conversation`).
+3. Add contact: My code, the QR code (`03-my-code`).
+4. Settings with the backup up to date (`04-settings-backup`).
+5. Welcome back, restoring after a reinstall (`05-welcome-back`).
+
+`docs/store/screenshots/` currently holds an interim set from build 1.0.0 (3): iPhone 6.9-inch at 1320 × 2868 and iPad at 2064 × 2752. Don't upload those. They show version 1.0.0 (3) in Settings, and the iPhone size isn't the required medium-display one.

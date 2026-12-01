@@ -45,6 +45,7 @@ targets:
         BrandASCIIName: $(BRAND_ASCII_NAME)
         CloudKitContainer: $(BRAND_CLOUDKIT_CONTAINER)
         SupportEmail: $(BRAND_SUPPORT_EMAIL)
+        TermsURL: $(BRAND_TERMS_URL)
         TransportKind: $(TRANSPORT_KIND)
         UIBackgroundModes:
           - fetch

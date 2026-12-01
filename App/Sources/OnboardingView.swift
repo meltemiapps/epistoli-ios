@@ -47,6 +47,12 @@ struct OnboardingView: View {
                     .buttonStyle(AccentButtonStyle())
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || working)
                     .accessibilityIdentifier("onboarding.create")
+
+                    Text(termsLine)
+                        .font(.system(size: 13)).opacity(0.9)
+                        .tint(.white)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .accessibilityIdentifier("onboarding.terms")
                 }
 
                 Card(spacing: 6) {
@@ -70,6 +76,16 @@ struct OnboardingView: View {
         .scrollDismissesKeyboard(.interactively)
         .appScreen()
         .task { await model.lookForBackup() }
+    }
+
+    /// "By continuing you agree to the Terms", with "Terms" linking to the published terms page.
+    private var termsLine: AttributedString {
+        var line = AttributedString("By continuing you agree to the Terms")
+        if let range = line.range(of: "Terms"), let url = URL(string: Brand.string(for: "TermsURL")) {
+            line[range].link = url
+            line[range].underlineStyle = .single
+        }
+        return line
     }
 
     private func create() {
