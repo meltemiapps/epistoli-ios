@@ -31,6 +31,7 @@ struct SettingsView: View {
             }
 
             #if DEBUG
+            if !DemoData.isRequested {
             Card(spacing: 10) {
                 Text("Developer (Debug builds only)").font(.system(size: 16, weight: .semibold))
                 Button("Simulate new phone") {
@@ -46,6 +47,7 @@ struct SettingsView: View {
                 if let debugMessage { Text(debugMessage).font(.system(size: 13, weight: .semibold)) }
                 Text("Replaces your key but keeps your name and address, as a new phone would. Use it to test the key-change warning on another device.")
                     .font(.system(size: 12)).opacity(0.88)
+            }
             }
             #endif
 

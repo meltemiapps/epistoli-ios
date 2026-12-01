@@ -30,6 +30,18 @@ public struct ChatMessage: Equatable, Sendable, Identifiable {
     public var pgp: Bool
     public var content: MessageContent
 
+    public init(id: UUID, conversation: ConversationID, sender: TransportAddress, outgoing: Bool, lamport: UInt64,
+                sentAt: Date, pgp: Bool, content: MessageContent) {
+        self.id = id
+        self.conversation = conversation
+        self.sender = sender
+        self.outgoing = outgoing
+        self.lamport = lamport
+        self.sentAt = sentAt
+        self.pgp = pgp
+        self.content = content
+    }
+
     var orderKey: (lamport: UInt64, sender: String, id: UUID) { (lamport, sender.rawValue, id) }
 }
 
