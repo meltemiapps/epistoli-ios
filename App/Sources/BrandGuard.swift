@@ -21,7 +21,7 @@ enum BrandGuard {
     /// Problems with the brand strings in the bundle; empty when all is well.
     static func problems(in bundle: Bundle = .main) -> [String] {
         var found: [String] = []
-        for key in ["CFBundleDisplayName", "BrandASCIIName", "NSCameraUsageDescription"] {
+        for key in ["CFBundleDisplayName", "BrandASCIIName", "NSCameraUsageDescription", "TermsURL"] {
             let value = Brand.string(for: key, in: bundle)
             if value.isEmpty { found.append("\(key) is missing") }
             if value.contains("$(") { found.append("\(key) has an unexpanded build setting: \(value)") }

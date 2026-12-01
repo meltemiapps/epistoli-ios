@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Epistoli privacy manifest. No tracking, no tracking domains, no collected data.
+
+  Required-reason APIs, from a scan of the sources and of the built binaries' imported symbols:
+  - UserDefaults (CA92.1): the app's own preferences (background, alert and backup prompts) and,
+    in Debug builds only, the UI-test and demo launch flags. Never shared with other apps.
+  - File timestamp (C617.1): the loopback transport reads creation dates of its inbox files in the
+    app container (Messaging/Transport.swift); the Go runtime in EpistoliPGP.xcframework (GopenPGP,
+    which ships no manifest of its own) imports stat, fstat, fstatat and lstat.
+  - System boot time (35F9.1): the Go runtime's monotonic clock (mach_absolute_time) measures time
+    elapsed between events in the app.
+  Disk space is used only by SQLCipher, whose own PrivacyInfo.xcprivacy declares it (as it does
+  its file-timestamp use). GRDB ships a manifest declaring nothing.
+-->
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>CA92.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>C617.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategorySystemBootTime</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>35F9.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>
