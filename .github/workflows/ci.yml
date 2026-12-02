@@ -59,6 +59,12 @@ jobs:
         run: go test ./...
       - name: Bootstrap (GRDB+SQLCipher, GopenPGP xcframework, project)
         run: scripts/bootstrap.sh --strict
+      - name: TEMP diagnostics (remove before merge)
+        if: failure()
+        run: |
+          sw_vers; xcrun --sdk iphoneos --show-sdk-version; xcrun --sdk macosx --show-sdk-version; go env GOROOT GOFLAGS CGO_CFLAGS
+          cd Vendor/EpistoliPGP.xcframework && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256
+          for f in $(find . -type f -name EpistoliPGP -o -type f -name '*.a'); do echo "== $f"; otool -l "$f" | grep -A4 LC_BUILD_VERSION | head -12; strings -a "$f" | grep -E '^/(Users|private|var|tmp|opt|Applications)/' | sort -u | head -20; done
       - name: Test SealedCrypto
         run: swift test --package-path Packages/SealedCrypto
       - name: Test SealedStorage
