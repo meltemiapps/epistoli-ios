@@ -48,6 +48,12 @@ final class StoreScreenshots: XCTestCase {
         launch(["-demo.data", "YES"])
         wait("chats.qr", timeout: 60)   // the demo backup is sealed with Argon2 at launch
         wait("chat.Alex")
+        // On iPad the list shares the screen with the detail pane: open the family group so the
+        // shot shows a conversation beside the list, not "No chat selected".
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            tap("chat.Οικογένεια")
+            wait("chat.field")
+        }
         shot("01-chats")
 
         tap("chat.Alex")
