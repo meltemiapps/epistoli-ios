@@ -121,7 +121,7 @@ Every country and region **except France and China mainland**.
 
 ## Screenshots
 
-**Final set**, captured on 2 Dec 2026 from main with build 1.0.0 (5) and the fictional demo data (Debug builds only, `-demo.data YES`) by `scripts/store_screenshots.sh`. Upload these.
+**Final set**, captured on 2 Dec 2026 from main with build 1.0.0 (5); the iPad `04-settings-backup`, the only shot that shows the version, was recaptured from build 1.0.0 (6). All were made with the fictional demo data (Debug builds only, `-demo.data YES`) by `scripts/store_screenshots.sh`. Upload these.
 
 | Display | Size (portrait) | Simulator | Folder |
 |---|---|---|---|
