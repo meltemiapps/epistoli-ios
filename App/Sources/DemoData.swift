@@ -34,7 +34,13 @@ enum DemoData {
         var photo: Bool = false
     }
 
-    static func seed(into env: AppEnvironment, now: Date = Date()) throws {
+    /// Today at 09:41, the time the screenshot script puts in the status bar, so message times
+    /// and "Backed up … at" agree with it whenever the screenshots are taken.
+    static var storeClock: Date {
+        Calendar.current.date(bySettingHour: 9, minute: 41, second: 0, of: Date()) ?? Date()
+    }
+
+    static func seed(into env: AppEnvironment, now: Date = storeClock) throws {
         func ago(_ minutes: Int) -> Date { now.addingTimeInterval(TimeInterval(-minutes * 60)) }
 
         let me = try env.identities.create(displayName: "Eleni")
@@ -52,23 +58,23 @@ enum DemoData {
         }
 
         let day = 60 * 24
-        try chat(env, me: me, with: [nikos], title: nil, lines: [
+        try chat(env, me: me, with: [nikos], title: nil, now: now, lines: [
             Line(from: nikos, minutesAgo: 2 * day + 95, text: "Did the plumber come in the end?"),
             Line(from: nil, minutesAgo: 2 * day + 80, text: "Yes, all fixed. Τα λέμε το βράδυ!"),
             Line(from: nikos, minutesAgo: 2 * day + 78, text: "👍"),
         ])
-        try chat(env, me: me, with: [grandma], title: nil, lines: [
+        try chat(env, me: me, with: [grandma], title: nil, now: now, lines: [
             Line(from: grandma, minutesAgo: day + 120, text: "Καλημέρα κορίτσι μου! Πήρες τα φάρμακα από το φαρμακείο;"),
             Line(from: nil, minutesAgo: day + 110, text: "Καλημέρα γιαγιά! Ναι, σου τα φέρνω το απόγευμα."),
             Line(from: grandma, minutesAgo: day + 100, text: "Να 'σαι καλά. Σε φιλώ πολύ ❤️"),
         ])
-        try chat(env, me: me, with: [grandma, alex, nikos], title: "Οικογένεια", lines: [
+        try chat(env, me: me, with: [grandma, alex, nikos], title: "Οικογένεια", now: now, lines: [
             Line(from: grandma, minutesAgo: 300, text: "Την Κυριακή τραπέζι στο σπίτι, ελάτε όλοι στη μία."),
             Line(from: nikos, minutesAgo: 280, text: "Εγώ φέρνω το γλυκό 🍰"),
             Line(from: nil, minutesAgo: 270, text: "Τέλεια! Θα φέρω κρασί."),
             Line(from: alex, minutesAgo: 75, text: "I'm back on Saturday, so count me in!"),
         ])
-        try chat(env, me: me, with: [alex], title: nil, lines: [
+        try chat(env, me: me, with: [alex], title: nil, now: now, lines: [
             Line(from: alex, minutesAgo: 190, text: "Morning! The ferry left Piraeus on time."),
             Line(from: nil, minutesAgo: 185, text: "Καλό ταξίδι! Message me when you get to Naxos."),
             Line(from: alex, minutesAgo: 42, text: nil, photo: true),
@@ -96,7 +102,7 @@ enum DemoData {
         return Person(name: name, address: address, key: key)
     }
 
-    private static func chat(_ env: AppEnvironment, me: Identity, with people: [Person], title: String?, lines: [Line]) throws {
+    private static func chat(_ env: AppEnvironment, me: Identity, with people: [Person], title: String?, now: Date, lines: [Line]) throws {
         guard let first = lines.first else { return }
         let id: ConversationID
         if people.count == 1, let direct = ConversationID.direct(me.address, people[0].address) {
@@ -104,10 +110,10 @@ enum DemoData {
         } else {
             id = .newGroup()
         }
-        let start = Date().addingTimeInterval(TimeInterval(-first.minutesAgo * 60 - 60))
+        let start = now.addingTimeInterval(TimeInterval(-first.minutesAgo * 60 - 60))
         try env.conversations.create(id, title: title, members: people.map(\.address), now: start)
         for (index, line) in lines.enumerated() {
-            let sentAt = Date().addingTimeInterval(TimeInterval(-line.minutesAgo * 60))
+            let sentAt = now.addingTimeInterval(TimeInterval(-line.minutesAgo * 60))
             var attachment: Data?
             let content: MessageContent
             if line.photo {

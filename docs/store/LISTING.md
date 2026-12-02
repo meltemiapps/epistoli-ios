@@ -121,18 +121,18 @@ Every country and region **except France and China mainland**.
 
 ## Screenshots
 
-These are the targets for the submission. They'll be recaptured after build 5 with `scripts/store_screenshots.sh` and the fictional demo data (Debug builds only, `-demo.data YES`):
+**Final set**, captured on 2 Dec 2026 from main with build 1.0.0 (5) and the fictional demo data (Debug builds only, `-demo.data YES`) by `scripts/store_screenshots.sh`. Upload these.
 
-| Display | Size (portrait) | Status |
-|---|---|---|
-| iPhone with Dynamic Island (medium display) | **1206 × 2622** (required) | to capture after build 5 on the existing "iPhone 17 Pro" simulator (1206 × 2622) |
-| iPad 13-inch | 2064 × 2752 | to recapture after build 5 |
+| Display | Size (portrait) | Simulator | Folder |
+|---|---|---|---|
+| iPhone with Dynamic Island (medium display) | **1206 × 2622** (required) | iPhone 17 Pro | `docs/store/screenshots/iphone/` |
+| iPad 13-inch | 2064 × 2752 | iPad Pro 13-inch (M5) | `docs/store/screenshots/ipad/` |
 
 The five screens, in order:
-1. Chats list (`01-chats`).
+1. Chats list (`01-chats`). On iPad, the family group is open beside the list.
 2. A conversation with a photo (`02-conversation`).
 3. Add contact: My code, the QR code (`03-my-code`).
 4. Settings with the backup up to date (`04-settings-backup`).
 5. Welcome back, restoring after a reinstall (`05-welcome-back`).
 
-`docs/store/screenshots/` currently holds an interim set from build 1.0.0 (3): iPhone 6.9-inch at 1320 × 2868 and iPad at 2064 × 2752. Don't upload those. They show version 1.0.0 (3) in Settings, and the iPhone size isn't the required medium-display one.
+The status bar reads 09:41, and the demo data's message and backup times are set around 09:41 on the day of capture so they agree with it.
