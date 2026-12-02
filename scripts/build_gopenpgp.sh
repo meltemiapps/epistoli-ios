@@ -36,7 +36,16 @@ if [[ "$have_go" != "go$GO_VERSION" ]]; then
   exit 1
 fi
 
-cd "$BRIDGE"
+# Reproducibility: gomobile's generated go.mod replaces the bridge module with its absolute
+# directory, and Go keeps that path in the binary's module info even with -trimpath. Bind from a
+# copy at a fixed path, so the output is the same in every checkout (a developer machine or CI) and
+# no home-folder path ends up in the app.
+STAGE="/private/tmp/epistoli-gopenpgp"
+rm -rf "$STAGE"
+mkdir -p "$STAGE"
+cp -R "$BRIDGE" "$STAGE/Bridge"
+trap 'rm -rf "$STAGE"' EXIT
+cd -P "$STAGE/Bridge"
 pinned="$(go list -m -f '{{.Version}}' github.com/ProtonMail/gopenpgp/v3)"
 if [[ "$pinned" != "$GOPENPGP_VERSION" ]]; then
   echo "build_gopenpgp: Bridge/go.mod pins GopenPGP $pinned, script expects $GOPENPGP_VERSION" >&2
