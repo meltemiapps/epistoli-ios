@@ -19,7 +19,7 @@ jobs:
     name: Linux (Swift packages, brand check)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Matches the Swift in the macOS job's Xcode 26.6 (Swift 6.3.3).
+    # Swift 6.3.3 (Xcode 26.6). The macOS job builds with Xcode 27.2 (Swift 6.4.2); this image is unchanged.
     container: swift:6.3.3-bookworm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,12 +33,15 @@ jobs:
 
   macos:
     name: macOS (build and test app)
-    # Standard GitHub-hosted runner, free for public repositories. Do not change to a -large/-xlarge runner (billed).
-    runs-on: macos-26
+    # Standard GitHub-hosted runner (the Xcode 27 image), free for public repositories.
+    # Do not change to a -large/-xlarge runner (billed).
+    runs-on: xcode-27
     timeout-minutes: 30
     env:
-      # Pinned so a runner image update can't change the toolchain silently. Xcode 26.6 = Swift 6.3.3.
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      # Pinned to the release toolchain (TestFlight builds are archived with it), so a runner image
+      # update can't change it silently. Xcode 27.2 (27B52) = Swift 6.4.2; its GopenPGP checksum is in
+      # scripts/gopenpgp.lock.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Show toolchain
