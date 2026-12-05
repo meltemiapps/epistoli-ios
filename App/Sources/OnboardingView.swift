@@ -47,13 +47,10 @@ struct OnboardingView: View {
                     .buttonStyle(AccentButtonStyle())
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || working)
                     .accessibilityIdentifier("onboarding.create")
-
-                    Text(termsLine)
-                        .font(.system(size: 13)).opacity(0.9)
-                        .tint(.white)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .accessibilityIdentifier("onboarding.terms")
                 }
+
+                // Below both choices: creating a key and restoring a found backup.
+                TermsLine(identifier: "onboarding.terms")
 
                 Card(spacing: 6) {
                     Text("Your key").font(.system(size: 16, weight: .semibold))
@@ -78,16 +75,6 @@ struct OnboardingView: View {
         .task { await model.lookForBackup() }
     }
 
-    /// "By continuing you agree to the Terms", with "Terms" linking to the published terms page.
-    private var termsLine: AttributedString {
-        var line = AttributedString("By continuing you agree to the Terms")
-        if let range = line.range(of: "Terms"), let url = URL(string: Brand.string(for: "TermsURL")) {
-            line[range].link = url
-            line[range].underlineStyle = .single
-        }
-        return line
-    }
-
     private func create() {
         guard !working else { return }
         working = true
@@ -101,5 +88,28 @@ struct OnboardingView: View {
                 self.error = "Couldn't create your key: \(error)"
             }
         }
+    }
+}
+
+/// "By continuing you agree to the Terms", with "Terms" linking to the published terms page.
+/// Shown on every first-run screen: create key, "A backup of your key was found", Welcome back.
+struct TermsLine: View {
+    let identifier: String
+
+    var body: some View {
+        Text(Self.line)
+            .font(.system(size: 13)).opacity(0.9)
+            .tint(.white)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .accessibilityIdentifier(identifier)
+    }
+
+    static var line: AttributedString {
+        var line = AttributedString("By continuing you agree to the Terms")
+        if let range = line.range(of: "Terms"), let url = URL(string: Brand.string(for: "TermsURL")) {
+            line[range].link = url
+            line[range].underlineStyle = .single
+        }
+        return line
     }
 }

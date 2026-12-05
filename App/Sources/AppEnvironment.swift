@@ -43,7 +43,7 @@ struct AppEnvironment: Sendable {
         let useCloud = kind == .cloudkit && !container.isEmpty
         let databaseURL = support.appendingPathComponent("store.sqlite")
         let cloudState = support.appendingPathComponent("CloudKit", isDirectory: true)
-        #if DEBUG
+        #if DEBUG || DEMO_DATA
         // UI tests (EraseRestoreDemo): `-uitest.reset YES` starts with no key at all;
         // `-uitest.reinstall YES` deletes what deleting the app deletes and keeps the Keychain.
         if UserDefaults.standard.bool(forKey: "uitest.reset") {
@@ -59,7 +59,8 @@ struct AppEnvironment: Sendable {
         // App Store screenshots (DemoData): `-demo.data YES` starts again with fictional people,
         // on a private loopback folder whatever TRANSPORT_KIND says, so nothing reaches iCloud.
         if DemoData.isRequested {
-            let demoRoot = support.appendingPathComponent("DemoLoopback", isDirectory: true)
+            // `-loopback.root` (UI tests) keeps the demo backup where a later launch can find it.
+            let demoRoot = loopbackRoot(default: support.appendingPathComponent("DemoLoopback", isDirectory: true))
             try make(service: service, wrapperTag: service + ".wrapping-key", databaseURL: databaseURL,
                      loopbackRoot: demoRoot, cloudState: cloudState).eraseFromDevice()
             try? FileManager.default.removeItem(at: demoRoot)

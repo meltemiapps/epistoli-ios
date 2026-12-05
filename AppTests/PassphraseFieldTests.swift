@@ -2,7 +2,7 @@ import Testing
 @testable import Epistoli
 
 /// The note under every passphrase field while six list words are typed (1.0.0 (4)).
-@Suite struct PassphraseFieldTests {
+@MainActor @Suite struct PassphraseFieldTests {
     @Test func namesWordsNotInTheList() {
         #expect(PassphraseField.unrecognizedHint("harbor lantern velvet") == nil)
         #expect(PassphraseField.unrecognizedHint("harbor lanturn velvet ") == "Word 2 isn't in the word list. Check its spelling.")

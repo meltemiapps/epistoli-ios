@@ -16,6 +16,8 @@ struct ChatView: View {
     @State private var pickingPhoto = false
     @State private var photo: PhotosPickerItem?
     @State private var pickingFile = false
+    /// Which button opened the Files picker (Files or iCloud Drive).
+    @State private var fileSource: AttachmentSource = .files
     @State private var confirmingPGPOff = false
     /// A send waiting for the key-change warning to be answered.
     @State private var pendingSend: PendingSend?
@@ -91,8 +93,13 @@ struct ChatView: View {
             .overlay(alignment: .bottom) {
                 if attaching {
                     AttachSheet(pgp: conversation.pgp) { source in
-                        attaching = false
-                        if source == .photos { pickingPhoto = true } else { pickingFile = true }
+                        // Present the picker only once the sheet has finished going away: a
+                        // picker asked for mid-transition can be dropped by the system.
+                        withAnimation(.smooth(duration: 0.25)) {
+                            attaching = false
+                        } completion: {
+                            if source == .photos { pickingPhoto = true } else { fileSource = source; pickingFile = true }
+                        }
                     } cancel: {
                         attaching = false
                     }
@@ -109,15 +116,28 @@ struct ChatView: View {
                 guard let item else { return }
                 photo = nil
                 Task {
-                    guard let attachment = await Self.load(item) else { model.sendError = "Couldn't read that photo."; return }
-                    guarded(changed) { await model.send(attachment: attachment, in: id) }
+                    do {
+                        guard let media = try await item.loadTransferable(type: PickedMedia.self) else {
+                            throw AttachmentImport.Failure.unreadable("that photo")
+                        }
+                        let attachment = try await AttachmentImport.photoInBackground(media)
+                        guarded(changed) { await model.send(attachment: attachment, in: id) }
+                    } catch {
+                        model.sendError = AppModel.describe(attachmentError: error, what: "that photo")
+                    }
                 }
             }
             .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.item]) { result in
-                guard case .success(let url) = result else { return }
-                switch Self.load(url) {
-                case .success(let attachment): guarded(changed) { await model.send(attachment: attachment, in: id) }
-                case .failure(let error): model.sendError = AppModel.describe(error)
+                let source = fileSource
+                Task {
+                    do {
+                        let attachment = try await AttachmentImport.fileInBackground(at: result.get(), source: source)
+                        guarded(changed) { await model.send(attachment: attachment, in: id) }
+                    } catch CocoaError.userCancelled {
+                        // Closed the picker: nothing to report.
+                    } catch {
+                        model.sendError = AppModel.describe(attachmentError: error, what: "that file")
+                    }
                 }
             }
             .quickLookPreview($preview)
@@ -164,32 +184,6 @@ struct ChatView: View {
             Task { await action() }
         } else {
             pendingSend = PendingSend(names: ListFormatter.localizedString(byJoining: changed.map(\.displayName)), action: action)
-        }
-    }
-
-    // MARK: Picking
-
-    private static func load(_ item: PhotosPickerItem) async -> OutgoingAttachment? {
-        guard let data = try? await item.loadTransferable(type: Data.self) else { return nil }
-        let type = item.supportedContentTypes.first ?? .jpeg
-        let stamp = Date().formatted(.verbatim("\(year: .defaultDigits)\(month: .twoDigits)\(day: .twoDigits)-\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)",
-                                               timeZone: .current, calendar: .current))
-        return OutgoingAttachment(data: data, name: "Photo-\(stamp).\(type.preferredFilenameExtension ?? "jpg")",
-                                  mime: type.preferredMIMEType ?? "application/octet-stream", source: .photos)
-    }
-
-    private static func load(_ url: URL) -> Result<OutgoingAttachment, any Error> {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        return Result {
-            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            guard size <= AttachmentLimits.maxBytes else { throw MessagingError.attachmentTooLarge }
-            let data = try Data(contentsOf: url)
-            let type = UTType(filenameExtension: url.pathExtension)
-            // Files in iCloud Drive live under "Mobile Documents"; anything else came from Files.
-            let source: AttachmentSource = url.path.contains("/Mobile Documents/") ? .iCloudDrive : .files
-            return OutgoingAttachment(data: data, name: url.lastPathComponent,
-                                      mime: type?.preferredMIMEType ?? "application/octet-stream", source: source)
         }
     }
 }
@@ -534,18 +528,15 @@ struct AttachSheet: View {
                 .font(.system(size: 13)).opacity(0.95)
                 .multilineTextAlignment(.center)
                 .padding(.bottom, 2)
+            // The whole row is the button: frame, background and hit shape are inside the label.
+            // (Builds 1–6 put them outside a plain-style Button, so only the word itself took
+            // taps and a tap elsewhere on the row did nothing.)
             ForEach(Self.sources, id: \.self) { source in
-                Button(source.label) { pick(source) }
-                    .font(.system(size: 16, weight: .medium))
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(.white.opacity(0.16), in: .rect(cornerRadius: 16, style: .continuous))
+                Button { pick(source) } label: { row(source.label, weight: .medium, fill: 0.16) }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("attach.\(source.rawValue)")
             }
-            Button("Cancel", action: cancel)
-                .font(.system(size: 16, weight: .semibold))
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .background(.white.opacity(0.26), in: .rect(cornerRadius: 16, style: .continuous))
+            Button(action: cancel) { row("Cancel", weight: .semibold, fill: 0.26) }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("attach.cancel")
         }
@@ -563,6 +554,14 @@ struct AttachSheet: View {
         .shadow(color: .black.opacity(0.35), radius: 25, y: 20)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("attach.sheet")
+    }
+
+    private func row(_ title: String, weight: Font.Weight, fill: Double) -> some View {
+        Text(title)
+            .font(.system(size: 16, weight: weight))
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(.white.opacity(fill), in: .rect(cornerRadius: 16, style: .continuous))
+            .contentShape(.rect(cornerRadius: 16, style: .continuous))
     }
 }
 
