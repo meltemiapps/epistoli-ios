@@ -1,4 +1,5 @@
 import BackgroundTasks
+import OSLog
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -47,19 +48,17 @@ final class AlertPermission {
 
 /// Push and background-refresh entry points. Both only trigger a fetch.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    static let fetchRequested = Notification.Name("fetchRequested")
+    nonisolated static let fetchRequested = Notification.Name("fetchRequested")
 
-    static var refreshTaskID: String { (Bundle.main.bundleIdentifier ?? "app") + ".refresh" }
+    nonisolated static var refreshTaskID: String { (Bundle.main.bundleIdentifier ?? "app") + ".refresh" }
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshTaskID, using: nil) { task in
-            Self.scheduleRefresh()
-            NotificationCenter.default.post(name: Self.fetchRequested, object: nil)
-            // The fetch runs on the main actor's receive task; give it a moment and finish.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { task.setTaskCompleted(success: true) }
-        }
+        BackgroundRefresh.register(with: BGTaskScheduler.shared)
+        #if DEBUG || DEMO_DATA
+        if UserDefaults.standard.bool(forKey: "soak.refresh") { SoakRefresh.start() }
+        #endif
         return true
     }
 
@@ -78,9 +77,129 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return []
     }
 
-    static func scheduleRefresh() {
+    nonisolated static func scheduleRefresh() {
         let request = BGAppRefreshTaskRequest(identifier: refreshTaskID)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         try? BGTaskScheduler.shared.submit(request)
     }
 }
+
+// MARK: Background refresh
+
+/// A background task as the refresh handler uses it (BGTask, or a stand-in in tests).
+protocol RefreshTask: AnyObject {
+    func setTaskCompleted(success: Bool)
+    var expirationHandler: (() -> Void)? { get set }
+}
+
+extension BGTask: RefreshTask {}
+
+/// The part of BGTaskScheduler the app uses, so tests can see how the handler is registered.
+protocol RefreshTaskScheduling {
+    @discardableResult
+    func register(forTaskWithIdentifier identifier: String, using queue: DispatchQueue?,
+                  launchHandler: @escaping @Sendable (any RefreshTask) -> Void) -> Bool
+}
+
+extension BGTaskScheduler: RefreshTaskScheduling {
+    @discardableResult
+    func register(forTaskWithIdentifier identifier: String, using queue: DispatchQueue?,
+                  launchHandler: @escaping @Sendable (any RefreshTask) -> Void) -> Bool {
+        register(forTaskWithIdentifier: identifier, using: queue, launchHandler: Self.systemLaunchHandler(launchHandler))
+    }
+
+    /// The closure BackgroundTasks itself calls, on whatever queue it likes. Nonisolated, so it
+    /// can't carry main-actor isolation into the system's queue again (bug B).
+    nonisolated static func systemLaunchHandler(_ handler: @escaping @Sendable (any RefreshTask) -> Void)
+        -> @Sendable (BGTask) -> Void {
+        { task in handler(task) }
+    }
+}
+
+/// The background app refresh: schedule the next one and ask for a fetch.
+///
+/// Builds 1–6 registered a closure written inside `AppDelegate` (main-actor isolated, because
+/// UIApplicationDelegate is) with `using: nil`, so BackgroundTasks called it on a background
+/// queue and Swift's runtime isolation check stopped the app (EXC_BREAKPOINT in
+/// dispatch_assert_queue, every TestFlight crash report for builds 4–6). The handler is now
+/// nonisolated, registered on the main queue, and hops to the main actor itself.
+enum BackgroundRefresh {
+    nonisolated static func register(with scheduler: some RefreshTaskScheduling, fetchWindow: Duration = .seconds(20)) {
+        scheduler.register(forTaskWithIdentifier: AppDelegate.refreshTaskID, using: .main) { task in
+            handle(task, fetchWindow: fetchWindow)
+        }
+    }
+
+    /// Safe to call on any thread: nothing here touches main-actor state before the hop.
+    /// `fetchWindow`: how long a fetch gets before the task is reported finished.
+    nonisolated static func handle(_ task: any RefreshTask, fetchWindow: Duration = .seconds(20)) {
+        let box = TaskBox(task)
+        task.expirationHandler = { box.complete(false) }
+        Task { @MainActor in
+            AppDelegate.scheduleRefresh()
+            NotificationCenter.default.post(name: AppDelegate.fetchRequested, object: nil)
+            // The fetch runs on the model's receive task; give it a moment, then finish.
+            try? await Task.sleep(for: fetchWindow)
+            box.complete(true)
+        }
+    }
+
+    /// Completes the task once, from whichever of expiry and the fetch window comes first.
+    private final class TaskBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var task: (any RefreshTask)?
+        init(_ task: any RefreshTask) { self.task = task }
+        func complete(_ success: Bool) {
+            lock.lock(); let task = self.task; self.task = nil; lock.unlock()
+            task?.setTaskCompleted(success: success)
+        }
+    }
+}
+
+#if DEBUG || DEMO_DATA
+/// Soak test only (`-soak.refresh YES`, Debug or DEMO_DATA builds, never the shipping archive).
+/// Every 15 seconds:
+/// - on a device, has BackgroundTasks launch the real task through Apple's debugging hook
+///   (`_simulateLaunchForTaskWithIdentifier:`); simulators can't schedule BGTasks, so there it
+///   does nothing;
+/// - everywhere, calls the handler `BackgroundRefresh.register` registers, from a background
+///   queue, as BackgroundTasks does.
+/// Each refresh is counted in the `soak.refreshCount` default, so the host can check it ran.
+enum SoakRefresh {
+    private final class FakeTask: RefreshTask, @unchecked Sendable {
+        var expirationHandler: (() -> Void)?
+        func setTaskCompleted(success: Bool) {}
+    }
+
+    private final class Capture: RefreshTaskScheduling, @unchecked Sendable {
+        var handler: (@Sendable (any RefreshTask) -> Void)?
+        func register(forTaskWithIdentifier identifier: String, using queue: DispatchQueue?,
+                      launchHandler: @escaping @Sendable (any RefreshTask) -> Void) -> Bool {
+            handler = launchHandler
+            return true
+        }
+    }
+
+    @MainActor static func start() {
+        UserDefaults.standard.set(0, forKey: "soak.refreshCount")
+        NotificationCenter.default.addObserver(forName: AppDelegate.fetchRequested, object: nil, queue: .main) { _ in
+            let defaults = UserDefaults.standard
+            let count = defaults.integer(forKey: "soak.refreshCount") + 1
+            defaults.set(count, forKey: "soak.refreshCount")
+            Logger(subsystem: "com.meltemiapps.epistoli", category: "soak").notice("soak refresh \(count, privacy: .public)")
+        }
+        let capture = Capture()
+        BackgroundRefresh.register(with: capture)
+        guard let handler = capture.handler else { return }
+        let launch = NSSelectorFromString("_simulateLaunchForTaskWithIdentifier:")
+        Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in
+            let scheduler = BGTaskScheduler.shared
+            if scheduler.responds(to: launch) {
+                AppDelegate.scheduleRefresh()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { _ = scheduler.perform(launch, with: AppDelegate.refreshTaskID) }
+            }
+            DispatchQueue.global(qos: .background).async { handler(FakeTask()) }
+        }
+    }
+}
+#endif

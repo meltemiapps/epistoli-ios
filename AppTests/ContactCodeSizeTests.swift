@@ -5,7 +5,7 @@ import SealedStorage
 @testable import Epistoli
 
 /// The size of "My code", reported in docs/CONTACT_CODE.md.
-@Suite struct ContactCodeSizeTests {
+@MainActor @Suite struct ContactCodeSizeTests {
     @Test(arguments: ["Μαρία", "Μαρία Παπαδοπούλου-Κωνσταντινίδου"])
     func codeFitsAComfortableQRVersion(name: String) throws {
         let me = try IdentityStore(store: MemorySecretStore(), wrapper: SecureEnclaveKeyWrapper.ephemeral()).create(displayName: name)

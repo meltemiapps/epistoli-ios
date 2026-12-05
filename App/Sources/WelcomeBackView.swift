@@ -54,6 +54,8 @@ struct WelcomeBackView: View {
                         .font(.system(size: 12)).opacity(0.88)
                 }
 
+                TermsLine(identifier: "welcome.terms")
+
                 if let error {
                     ErrorBanner(text: error)
                 }

@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG || DEMO_DATA
 import CryptoKit
 import Foundation
 import UIKit
@@ -7,7 +7,7 @@ import KeyExchange
 import Messaging
 import SealedCrypto
 
-/// Debug builds only: App Store screenshots with fictional people (scripts/store_screenshots.sh).
+/// Debug builds (and Release test builds with DEMO_DATA) only: App Store screenshots and UI tests with fictional people (scripts/store_screenshots.sh).
 ///
 /// Launch with `-demo.data YES`. The app erases whatever this simulator had, switches to a private
 /// loopback folder (nothing is sent anywhere) and fills the real stores: a new identity, five

@@ -128,7 +128,7 @@ final class AppModel {
     /// from the Keychain. Shown in Settings; on a device it must say Secure Enclave (Checkpoint E).
     var keyProtection: String {
         guard let env else { return "Unavailable" }
-        #if DEBUG
+        #if DEBUG || DEMO_DATA
         // Store screenshots are taken on simulators, which have no Secure Enclave: show what the
         // same build reports on an iPhone or iPad (Checkpoint E).
         if DemoData.isRequested { return "Secure Enclave" }
@@ -320,12 +320,22 @@ final class AppModel {
 
     /// Encrypting can take a moment for a large attachment, so it runs off the main thread.
     private func perform(_ action: @escaping @Sendable (Messenger) async throws -> ChatMessage) async {
-        guard let messenger else { return }
+        guard let messenger else {
+            sendError = "Couldn't send: messaging hasn't started yet. Try again in a moment."
+            return
+        }
         let result: Result<ChatMessage, any Error> = await Task.detached {
             do { return .success(try await action(messenger)) } catch { return .failure(error) }
         }.value
         if case .failure(let error) = result { sendError = Self.describe(error) } else { sendError = nil }
         reloadConversations()
+    }
+
+    /// A photo or file that couldn't be read or attached, in words for the chat's error line.
+    static func describe(attachmentError error: any Error, what: String) -> String {
+        if let failure = error as? AttachmentImport.Failure { return failure.errorDescription ?? "Couldn't attach \(what)." }
+        if error is MessagingError { return describe(error) }
+        return "Couldn't attach \(what): \(error.localizedDescription)"
     }
 
     static func describe(_ error: any Error) -> String {

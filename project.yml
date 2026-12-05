@@ -73,6 +73,9 @@ targets:
       base:
         PRODUCT_NAME: Epistoli
         GENERATE_INFOPLIST_FILE: NO
+        # Test builds only: EPISTOLI_TEST_CONDITIONS=DEMO_DATA on the xcodebuild command line puts
+        # the demo data and soak hooks in a Release test build. Unset (empty) everywhere else.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(EPISTOLI_TEST_CONDITIONS)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   EpistoliTests:
     type: bundle.unit-test

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Epistoli
 
-@Suite struct AcknowledgementsTests {
+@MainActor @Suite struct AcknowledgementsTests {
     /// The repository copy of the notices file (the simulator can read the Mac's filesystem).
     private static let repoFile = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
