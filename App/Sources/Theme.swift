@@ -2,7 +2,9 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import Observation
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 // The look from docs/design (DESIGN_SPEC.md, demo-iphone.html): a full-screen background with an
 // 18% black dim layer, white glass surfaces over it, white text, and an accent that follows the
@@ -126,11 +128,21 @@ final class Appearance {
     private(set) var photoAccent: UIColor = BackgroundPreset.aegean.accent
     private let defaults: UserDefaults
     private let photoURL: URL?
+    private let key: String
 
-    init(defaults: UserDefaults = .standard, photoURL: URL? = Appearance.defaultPhotoURL) {
+    /// The preference that holds a profile's background; the first profile's is the one 1.0.0 used.
+    static func key(for profile: ProfileID) -> String { defaultsKey + profile.suffix }
+
+    convenience init(profile: ProfileID) {
+        let folder = Self.defaultPhotoURL.map { profile.folder(support: $0.deletingLastPathComponent()) }
+        self.init(photoURL: folder?.appendingPathComponent("background.jpg"), key: Self.key(for: profile))
+    }
+
+    init(defaults: UserDefaults = .standard, photoURL: URL? = Appearance.defaultPhotoURL, key: String = Appearance.defaultsKey) {
+        self.key = key
         self.defaults = defaults
         self.photoURL = photoURL
-        let saved = defaults.string(forKey: Self.defaultsKey) ?? BackgroundPreset.aegean.rawValue
+        let saved = defaults.string(forKey: key) ?? BackgroundPreset.aegean.rawValue
         if saved == "photo", let url = photoURL, let data = try? Data(contentsOf: url), let image = UIImage(data: data) {
             choice = .photo
             photo = image
@@ -156,7 +168,7 @@ final class Appearance {
 
     func select(_ preset: BackgroundPreset) {
         choice = .preset(preset)
-        defaults.set(preset.rawValue, forKey: Self.defaultsKey)
+        defaults.set(preset.rawValue, forKey: key)
     }
 
     /// Uses `data` (an image picked in Photos) as the background.
@@ -168,7 +180,7 @@ final class Appearance {
         photo = UIImage(data: jpeg)
         photoAccent = Self.accent(from: image) ?? BackgroundPreset.aegean.accent
         choice = .photo
-        defaults.set("photo", forKey: Self.defaultsKey)
+        defaults.set("photo", forKey: key)
     }
 
     static var defaultPhotoURL: URL? {
@@ -180,11 +192,9 @@ final class Appearance {
     private static func downscaled(_ image: UIImage, maxSide: CGFloat = 2400) -> UIImage {
         let side = max(image.size.width, image.size.height)
         guard side > maxSide else { return image }
-        let scale = maxSide / side
-        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        guard let source = image.jpegData(compressionQuality: 0.95), let small = Bitmap.thumbnail(of: source, side: Int(maxSide)),
+              let jpeg = Bitmap.jpeg(small, quality: 0.95), let result = UIImage(data: jpeg) else { return image }
+        return result
     }
 
     /// The photo's average colour, made saturated and dark enough to carry white text.
@@ -234,6 +244,26 @@ struct AppBackground: View {
 
 // MARK: - Glass
 
+extension View {
+    /// Native Liquid Glass on iPhone and iPad. On the Mac, glass turns pale grey and loses its tint
+    /// in a window that isn't in front, which makes white text unreadable. There, a dark material
+    /// that looks the same in front and behind.
+    @ViewBuilder func tintedGlass(_ tint: Color?, in shape: RoundedRectangle) -> some View {
+        #if os(macOS)
+        background {
+            ZStack {
+                shape.fill(.ultraThinMaterial)
+                if let tint { shape.fill(tint) }
+            }
+            .environment(\.colorScheme, .dark)
+            .materialActiveAppearance(.active)
+        }
+        #else
+        glassEffect(tint.map { .regular.tint($0) } ?? .regular, in: shape)
+        #endif
+    }
+}
+
 /// Native Liquid Glass (regular, not clear) with the demo's 1 pt white border, tinted 30% with the
 /// background's accent (its text-safe shade). That keeps the vivid colour of the demo's
 /// saturate(180%) glass with white text at 4.5:1 or more (scripts/contrast_check.swift).
@@ -260,7 +290,7 @@ struct GlassSurface: ViewModifier {
                 // over the brightest part of a background.
                 content
                     .background(.black.opacity(self.tint > Self.accentTint ? 0.15 : 0.12), in: shape)
-                    .glassEffect(.regular.tint(tint), in: shape)
+                    .tintedGlass(tint, in: shape)
             }
         }
         .overlay(shape.strokeBorder(.white.opacity(0.35), lineWidth: 1))
@@ -277,7 +307,7 @@ extension View {
         self
             .foregroundStyle(.white)
             .background { AppBackground() }
-            .toolbarVisibility(.hidden, for: .navigationBar)
+            .hidesSystemBar()
     }
 }
 
@@ -312,6 +342,7 @@ struct ScreenHeader: View {
                     .background(appearance.accentFill, in: .circle)
                     .overlay(Circle().strokeBorder(.white.opacity(0.4), lineWidth: 1))
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Back")
             .accessibilityIdentifier("header.back")
             VStack(alignment: .leading, spacing: 0) {
@@ -403,6 +434,7 @@ extension View {
     /// Demo text field: 44 pt, radius 14, dark fill, white border.
     func fieldStyle(minHeight: CGFloat = 44) -> some View {
         self
+            .textFieldStyle(.plain)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(minHeight: minHeight)
@@ -447,8 +479,7 @@ struct GlassButtonStyle: ButtonStyle {
 /// WCAG 2 contrast: relative luminance and ratio, and the darkest-needed shade of a colour.
 enum Contrast {
     static func luminance(_ color: UIColor) -> CGFloat {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let (r, g, b, _) = color.rgba
         func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
         return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
     }
@@ -461,8 +492,7 @@ enum Contrast {
     /// `color` scaled towards black in small steps until white on it reaches `target`.
     /// Colours that already pass are returned unchanged.
     static func darkened(_ color: UIColor, toContrast target: CGFloat = 4.6) -> UIColor {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let (r, g, b, a) = color.rgba
         var factor: CGFloat = 1
         var result = color
         while ratio(.white, result) < target, factor > 0.3 {

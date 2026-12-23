@@ -23,7 +23,7 @@ let package = Package(
         ]),
         .testTarget(name: "MessagingTests", dependencies: [
             "Messaging", "SealedStorage", .product(name: "KeyExchangeTestSupport", package: "KeyExchange"),
-        ]),
+        ], resources: [.copy("Fixtures")]),
     ],
     swiftLanguageModes: [.v6]
 )

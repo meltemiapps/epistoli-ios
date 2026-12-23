@@ -1,8 +1,8 @@
 import XCTest
 
-/// App Store screenshots: five screens with the fictional people from `DemoData` (Debug builds only,
+/// App Store screenshots: seven screens with the fictional people from `DemoData` (Debug builds only,
 /// launched with `-demo.data YES`). Run by scripts/store_screenshots.sh on one simulator at a time;
-/// the screenshots are attachments named 01-… to 05-…. Not part of CI.
+/// the screenshots are attachments named 01-… to 07-…. Not part of CI.
 final class StoreScreenshots: XCTestCase {
     private var app: XCUIApplication!
 
@@ -74,6 +74,38 @@ final class StoreScreenshots: XCTestCase {
         XCTAssertTrue(status.label.contains("Backed up"), "backup status: \(status.label)")
         shot("04-settings-backup")
 
+        // With a second device of the same person inside the app (TestPeer).
+        app.terminate()
+        launch(["-demo.data", "YES", "-uitest.peer", "YES", "-store.shots", "YES"])
+        wait("chats.qr", timeout: 60)
+        tap("chats.settings")
+        tap("settings.devices")
+        tap("devices.link")
+        tap("peer.code")
+        tap("linkdevice.approve")
+        wait("linkdevice.done", timeout: 40)
+        tap("linkdevice.finish")
+        wait("devices.unlink")
+        shot("06-linked-devices")
+        app.terminate()
+
+        launch(["-demo.data", "YES"])
+        wait("chats.qr", timeout: 60)
+        tap("chats.settings")
+        tap("settings.profiles")
+        tap("profiles.add")
+        tap("onboarding.name")
+        element("onboarding.name").typeText("Eleni at work")
+        tap("onboarding.create")
+        wait("chats.profile")
+        tap("chats.settings")
+        tap("settings.profiles")
+        wait("profiles.notice")
+        shot("07-profiles")
+
+        app.terminate()
+        launch(["-demo.data", "YES"])
+        wait("chats.qr", timeout: 60)
         // As after deleting and installing the app again: the key is still in the Keychain.
         app.terminate()
         launch(["-uitest.reinstall", "YES"])

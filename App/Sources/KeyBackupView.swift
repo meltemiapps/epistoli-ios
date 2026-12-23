@@ -210,11 +210,12 @@ struct KeyBackupView: View {
         Task {
             defer { working = false }
             do {
-                try await model.backUp(passphrase: passphrase, checkingExisting: mode == .update)
+                try await model.backUp(passphrase: passphrase, checkingExisting: mode == .update, replacing: mode == .changePassphrase)
                 done = true
                 checking = nil
             } catch {
                 self.error = AppModel.describe(backupError: error)
+                if case ProfileError.backedUpElsewhere = error { mode = .update; checking = nil }
             }
         }
     }
@@ -249,6 +250,17 @@ struct RestoreBackupCard: View {
         .buttonStyle(AccentButtonStyle())
         .disabled(passphrase.isEmpty || working)
         .accessibilityIdentifier("restore.go")
+        .confirmationDialog("Which profile?", isPresented: Binding(get: { !model.restoreChoices.isEmpty }, set: { if !$0 { model.cancelRestoreChoice() } }),
+                            titleVisibility: .visible) {
+            ForEach(model.restoreChoices, id: \.address) { contents in
+                Button(contents.displayName) {
+                    do { try model.restore(contents) } catch { self.error = AppModel.describe(backupError: error) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This passphrase opens the backups of more than one profile. You can add the others later under Settings › Profiles.")
+        }
         Button("Start with a new key instead") { confirmingFresh = true }
             .buttonStyle(SoftButtonStyle())
             .accessibilityIdentifier("restore.skip")

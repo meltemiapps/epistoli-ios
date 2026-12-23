@@ -16,6 +16,7 @@ Each preset is a layered gradient plus a 18% black dim layer for legibility. Acc
 Reduce Transparency on: solid dark surface instead of glass, same layout.
 
 ## Glass surfaces
+On the Mac these are a dark material with the same tint and border, because Liquid Glass turns pale in a window that isn't in front and white text can't be read on it (`tintedGlass` in `Theme.swift`).
 Cards, list containers, header bars, composer: white at 16–18% over the background, blur ~28 pt with saturation, 1 pt white border at 35%, large corner radius (lists 28, header 26, composer 28, sheets 30, buttons 16–22). All text white.
 
 ## Screens (iPhone)

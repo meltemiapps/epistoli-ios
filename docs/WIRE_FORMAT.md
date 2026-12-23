@@ -13,6 +13,7 @@ An address is `scheme:value` (see `docs/CONTACT_CODE.md`). It travels in "My cod
 
 - `loopback:<32 lowercase hex>`: a random 128-bit mailbox name chosen at onboarding.
 - `icloud:…` arrives in section 5.
+- `icloud-profile:<32 lowercase hex>` (1.1.0): the random address of a further profile (`docs/PROFILES.md`).
 
 The transport never derives a file name or record name from free text. It uses only a validated address or a UUID.
 
@@ -59,6 +60,7 @@ The inside of the envelope: decrypted in `pgp` mode, verified in `signed` mode.
 Content types, by `type`:
 - `text`: `{text}`.
 - `attachment`: `{attachment: {blob, name, mime, size, source, blobSHA256}}`. `source` is `photos`, `files` or `iCloudDrive`. `size` is the plaintext size.
+- `keyChange` (from 1.1.0): `{publicKey}`. The sender's new public key, signed with their **current** (old) key and always in `pgp` mode. The recipient keeps it as an Unverified key change, exactly as if it had been pasted. Version 1.0.0 refuses it as an unknown type. See `docs/LINKED_DEVICES.md`.
 - `pgpSetting`: `{on}`. Someone turned PGP on or off for the chat. The newest setting by Lamport counter applies on every phone. These notices are always sent in `pgp` mode.
 
 Unknown content types are refused, so that a newer app can't be misread by an older one.
@@ -78,13 +80,17 @@ The signed payload carries the hash, so in `signed` mode an altered blob is dete
 1. The envelope decodes, its version is 1, it is at most 1 MiB, and its ID matches the file name.
 2. A message ID already stored is a duplicate. The envelope is removed and nothing changes.
 3. **`from` must be one of our contacts.** Otherwise the envelope waits in the mailbox until we add that person by their code. Nobody can message us without being added first.
-4. Decrypt and verify (`pgp`), or verify (`signed`), against the contact's **current** key. A message signed by any other key, including a key the contact used before a key change, fails here.
+4. Decrypt and verify (`pgp`), or verify (`signed`), against the contact's **current** key. A message signed by any other key fails here. From 1.1.0 there is one exception: a key the contact used before still counts for messages that the server saved before that key was replaced. The time is the record's modification date on the server, never the sender's `sentAt`.
 5. The payload's `v`, `id` and `from` match the envelope.
 6. The conversation fits the sender:
    - Direct: the ID's two addresses are exactly us and the sender.
    - Group, new: the member list holds us and the sender, has no duplicates, and has at most 32 people. The group is created with that title and those members.
    - Group, known: the sender must already be a member. Membership is fixed at creation in v1, and later member lists are ignored.
-7. Content checks: attachments as described above. An empty text is refused.
+7. Content checks: attachments as described above. An empty text is refused. From 1.1.0, so is a `sentAt` outside the years 1970 to 9999, a file name over 255 characters or a MIME type over 127, and a public key over 16 KiB.
+
+**Messages of our own from another device** (1.1.0): messages are encrypted to the sender too. In a chat zone, an envelope whose `from` is our own address is accepted if it is signed with our current key, and stored as sent. In a direct chat it waits until the other person is one of our contacts, so a deleted chat doesn't come back.
+
+A failed download or connection isn't a failed check: the envelope waits and is tried again (from 1.1.0).
 
 Envelopes that fail checks 1 and 4 to 7 are moved to the mailbox's `rejected` folder. After a contact's key changes (a new code is accepted), rejected envelopes are retried once more, so messages from their new phone appear.
 
@@ -100,7 +106,7 @@ When a contact's key changes and the new key wasn't scanned in person (`docs/CON
 
 Every chat keeps a Lamport counter, the highest value seen in that chat:
 - Sending: the counter goes up by one, and the message carries the new value.
-- Receiving: the counter becomes max(local, received).
+- Receiving: the counter becomes max(local, received). From 1.1.0, a counter above 2^62 or more than 2^32 ahead of the chat is stored as local + 1 instead. The message isn't refused, because then one member could push some phones' counters far ahead and have the others refuse what those phones send.
 
 Messages are shown sorted by `(lamport, sender address, id)`. Every phone sorts the same set of messages the same way, whatever order they arrived in. Two messages written at the same time get equal counters, and the sender address breaks the tie. `sentAt` is shown but never used for ordering, because phone clocks differ.
 
@@ -125,7 +131,7 @@ A transport that keeps each conversation in a shared place (CloudKit: a zone wit
 - **Fields:** `{v: 1, from, conversation, link}`.
 - **Sealed form:** a bare OpenPGP message, encrypted to that member alone and signed by the sender, always, even in a chat with PGP off. There is no envelope around it, so nothing outside the encryption names the sender. At most 64 KiB.
 - **Filed under** the recipient's mailbox ID from their contact code (`docs/CONTACT_CODE.md`).
-- **Checks on receipt:** it must decrypt with our key and verify against one of our contacts' current keys (each is tried). If none verifies, it waits, in case we add the sender later. It must have `v` 1, `from` equal to that contact, and a direct conversation must be between the sender and us.
+- **Checks on receipt:** it must decrypt with our key and verify against one of our contacts' keys (each is tried; from 1.1.0 also keys they have replaced, which let us read the chat but don't decide where we write). If none verifies, it waits, in case we add the sender later. It must have `v` 1, `from` equal to that contact, and a direct conversation must be between the sender and us.
 - **Lifetime:** 7 days. Older invitations are ignored, and one still waiting after 7 days is dropped.
 - **Joining** gives access to ciphertext only. Every message in the conversation is still checked as above.
 - **On loopback** invitations aren't needed: every mailbox is reachable.

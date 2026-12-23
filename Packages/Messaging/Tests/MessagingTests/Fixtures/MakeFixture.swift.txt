@@ -1,0 +1,90 @@
+import Foundation
+import GRDB
+import Testing
+import EpistoliCore
+import KeyExchange
+import SealedCrypto
+import SealedStorage
+@testable import Messaging
+
+@Suite struct MakeFixture {
+    @Test func make() async throws {
+        guard let out = ProcessInfo.processInfo.environment["FIXTURE_OUT"] else { return }
+        let dir = URL(fileURLWithPath: out, isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let secrets = MemorySecretStore(), wrapper = try SecureEnclaveKeyWrapper.ephemeral()
+        let ids = IdentityStore(store: secrets, wrapper: wrapper)
+        let me = try ids.create(displayName: "Μαρία", address: TransportAddress(rawValue: "icloud:_00000000000000000000000000000001")!)
+        let dbKey = try DatabaseKeyProvider(store: secrets, wrapper: wrapper).key()
+        var migrator = DatabaseMigrator()
+        ContactStore.registerMigrations(in: &migrator)
+        ConversationStore.registerMigrations(in: &migrator)
+        let file = dir.appendingPathComponent("store-1.0.0.sqlite")
+        let pool = try SealedDatabase.open(at: file, key: dbKey, migrator: migrator)
+        let contacts = ContactStore(db: pool), store = ConversationStore(db: pool)
+        let t0 = Date(timeIntervalSince1970: 1_764_600_000)
+        func person(_ n: Int, _ name: String) throws -> (OfferedKey, PGPPublicKey) {
+            let key = try SealedCrypto.publicKey(of: SealedCrypto.generateIdentity(name: "-"))
+            let a = TransportAddress(rawValue: "icloud:_0000000000000000000000000000010\(n)")!
+            return (OfferedKey(displayName: name, address: a, fingerprint: key.fingerprint.hex, publicKey: key.data,
+                               source: n == 2 ? .receivedOtherwise : .scannedInPerson, mailbox: n == 4 ? nil : .random()), key)
+        }
+        let people = try [(1, "Νίκος"), (2, "Alex"), (3, "Γιαγιά"), (4, "Rena")].map { try person($0.0, $0.1).0 }
+        var saved: [Contact] = []
+        for (i, p) in people.enumerated() { saved.append(try contacts.offer(p, from: me, now: t0.addingTimeInterval(Double(i) * 60)).contact) }
+        // Alex has a new, unchecked key; Rena is blocked.
+        let newKey = try SealedCrypto.publicKey(of: SealedCrypto.generateIdentity(name: "-"))
+        _ = try contacts.offer(OfferedKey(displayName: "Alex", address: people[1].address, fingerprint: newKey.fingerprint.hex,
+                                          publicKey: newKey.data, source: .receivedOtherwise), from: me, now: t0.addingTimeInterval(9000))
+        try contacts.setBlocked(saved[3].id, true, now: t0.addingTimeInterval(9100))
+        let direct = ConversationID.direct(me.address, people[0].address)!
+        try store.create(direct, title: nil, members: [people[0].address], now: t0)
+        let group = ConversationID.newGroup()
+        try store.create(group, title: "Οικογένεια", members: [people[0].address, people[2].address], now: t0)
+        let photo = Data((0..<20_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        let blob = UUID()
+        func add(_ c: ConversationID, _ from: TransportAddress, _ l: UInt64, _ content: MessageContent, _ data: Data? = nil, pgp: Bool = true) throws {
+            try store.insert(ChatMessage(id: UUID(), conversation: c, sender: from, outgoing: from == me.address, lamport: l,
+                                         sentAt: t0.addingTimeInterval(Double(l) * 100), pgp: pgp, content: content), attachment: data,
+                             now: t0.addingTimeInterval(Double(l) * 100 + 1))
+        }
+        try add(direct, people[0].address, 1, .text("Καλημέρα! Πότε έρχεσαι;"))
+        try add(direct, me.address, 2, .text("On Saturday, with the early ferry."))
+        try add(direct, people[0].address, 3, .attachment(AttachmentInfo(blob: blob, name: "harbour.jpg", mime: "image/jpeg", size: photo.count, source: .photos, blobSHA256: String(repeating: "a", count: 64))), photo)
+        try add(direct, me.address, 4, .pgpSetting(on: false))
+        try add(direct, me.address, 5, .text("PGP is off here"), pgp: false)
+        try add(group, people[2].address, 1, .text("Την Κυριακή τραπέζι"))
+        try add(group, me.address, 2, .text("Τέλεια!"))
+        let backup = KeyBackupContents(identity: me, contacts: try contacts.all(), now: t0.addingTimeInterval(10_000))
+        let ledger = MemorySecretStore()
+        try KeyBackupLedger(store: ledger).record(backup, at: t0.addingTimeInterval(10_000))
+        let sealed = try KeyBackup.seal(backup, passphrase: "harbor velvet candle ripple pebble lantern")
+        func plain(_ m: ChatMessage) throws -> [String: Any] {
+            ["id": m.id.uuidString, "conversation": m.conversation.rawValue, "sender": m.sender.rawValue, "outgoing": m.outgoing,
+             "lamport": Int(m.lamport), "sentAt": m.sentAt, "pgp": m.pgp, "content": try WireJSON.encoder.encode(m.content)]
+        }
+        let meta: [String: Any] = [
+            "databaseKey": dbKey, "privateKey": me.privateKey.data,
+            "profile": try secrets.data(for: IdentityStore.profileAccount)!, "ledger": try ledger.data(for: KeyBackupLedger.account)!,
+            "fingerprint": me.fingerprint.hex, "mailbox": me.mailbox.hex, "address": me.address.rawValue,
+            "backup": sealed, "photo": photo, "blob": blob.uuidString,
+            "contacts": try contacts.all().map { try JSONEncoder().encode(BackupContactMirror($0)) },
+            "messages": try (store.messages(in: direct) + store.messages(in: group)).map(plain),
+            "migrations": try await pool.read { try String.fetchAll($0, sql: "SELECT identifier FROM grdb_migrations ORDER BY identifier") },
+        ]
+        try PropertyListSerialization.data(fromPropertyList: meta, format: .binary, options: 0).write(to: dir.appendingPathComponent("store-1.0.0.plist"))
+        try pool.close()
+        print("fixture files:", try FileManager.default.contentsOfDirectory(atPath: dir.path))
+    }
+}
+
+struct BackupContactMirror: Codable, Equatable {
+    var id: String, name: String, address: String, mailbox: String?, keyChangedAt: Date?, blockedAt: Date?
+    var fingerprints: [String], sources: [String], verified: Bool
+    init(_ c: Contact) {
+        id = c.id.uuidString; name = c.displayName; address = c.address.rawValue; mailbox = c.mailbox?.hex
+        keyChangedAt = c.keyChangedAt; blockedAt = c.blockedAt
+        fingerprints = c.keys.map(\.fingerprint); sources = c.keys.map(\.source.rawValue); verified = c.verification == .verified
+    }
+}

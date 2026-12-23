@@ -31,7 +31,7 @@ public struct CloudKitDatabase: CloudDatabase {
         _ = try result.saveResults[zone.zoneID]?.get()
     }
 
-    public func share(zone name: String, with users: [String]) async throws -> URL {
+    public func share(zone name: String, with users: [String], links: Int) async throws -> (url: URL, oneTime: [URL]) {
         let id = CKRecordZone.ID(zoneName: name, ownerName: CKCurrentUserDefaultName)
         let shareID = CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: id)
         let share: CKShare
@@ -50,10 +50,17 @@ public struct CloudKitDatabase: CloudDatabase {
                 share.addParticipant(participant)
             }
         }
+        let invited = (0..<links).map { _ in
+            let participant = CKShare.Participant.oneTimeURLParticipant()
+            participant.permission = .readWrite
+            share.addParticipant(participant)
+            return participant.participantID
+        }
         let saved = try await privateDB.modifyRecords(saving: [share], deleting: [], savePolicy: .changedKeys)
-        let url = (try saved.saveResults[share.recordID]?.get() as? CKShare)?.url ?? share.url
-        guard let url else { throw TransportError.invalidLink }
-        return url
+        let stored = try saved.saveResults[share.recordID]?.get() as? CKShare ?? share
+        let oneTime = invited.compactMap { stored.oneTimeURL(for: $0) }
+        guard let url = stored.url ?? share.url, oneTime.count == links else { throw TransportError.invalidLink }
+        return (url, oneTime)
     }
 
     public func save(_ record: CloudRecord, in zone: ZoneRef) async throws {
@@ -64,7 +71,7 @@ public struct CloudKitDatabase: CloudDatabase {
         try await optionalRecord(CKRecord.ID(recordName: name, zoneID: zoneID(zone)), in: database(for: zone)).map(Self.cloudRecord)
     }
 
-    public func changes(since state: Data?) async throws -> CloudChanges {
+    public func changes(since state: Data?, wanted: @Sendable (ZoneRef) -> Bool) async throws -> CloudChanges {
         var tokens = (state.flatMap { try? JSONDecoder().decode(Tokens.self, from: $0) }) ?? Tokens()
         var records: [(zone: ZoneRef, record: CloudRecord)] = []
         for (scope, db) in [("private", privateDB), ("shared", sharedDB)] {
@@ -89,6 +96,7 @@ public struct CloudKitDatabase: CloudDatabase {
 
             for id in zones where id.zoneName != CKRecordZone.ID.defaultZoneName {
                 let ref = ZoneRef(name: id.zoneName, owner: scope == "private" ? nil : id.ownerName)
+                guard wanted(ref) else { continue }
                 var zoneToken = tokens.zone[Self.key(id)].flatMap(Self.unarchive)
                 var moreInZone = true
                 while moreInZone {
@@ -209,7 +217,7 @@ public struct CloudKitDatabase: CloudDatabase {
     }
 
     private static func cloudRecord(_ ck: CKRecord) -> CloudRecord {
-        var record = CloudRecord(type: ck.recordType, name: ck.recordID.recordName, created: ck.creationDate)
+        var record = CloudRecord(type: ck.recordType, name: ck.recordID.recordName, created: ck.creationDate, modified: ck.modificationDate)
         for key in ck.allKeys() {
             switch ck[key] {
             case let value as String: record.strings[key] = value

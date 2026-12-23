@@ -60,7 +60,7 @@ public struct BackupContact: Codable, Equatable, Sendable {
     public var blockedAt: Date?
     public var keys: [BackupKey]
 
-    init(_ contact: Contact) {
+    public init(_ contact: Contact) {
         id = contact.id
         displayName = contact.displayName
         address = contact.address.rawValue
@@ -70,7 +70,7 @@ public struct BackupContact: Codable, Equatable, Sendable {
         keys = contact.keys.map(BackupKey.init)
     }
 
-    func contact() throws -> Contact {
+    public func contact() throws -> Contact {
         guard let address = TransportAddress(rawValue: address), !keys.isEmpty else { throw KeyBackupError.damaged }
         return Contact(id: id, displayName: displayName, address: address, keys: keys.map(\.key), keyChangedAt: keyChangedAt,
                        mailbox: mailbox, blockedAt: blockedAt)
@@ -189,6 +189,7 @@ public enum KeyBackup {
         let restoredContacts = try contents.restoredContacts()
         let identity = try identities.restore(displayName: contents.displayName, address: address, mailbox: contents.mailbox,
                                               privateKey: PGPPrivateKey(data: contents.privateKey))
+        try identities.clearPreviousKeys()
         try contacts.replaceAll(with: restoredContacts)
         return identity
     }
@@ -407,6 +408,14 @@ public struct KeyBackupLedger: Sendable {
 
     public func clear() throws {
         try store.delete(Self.account)
+    }
+
+    /// The key changed, so a backup made before holds the wrong one: out of date until the next.
+    public func invalidate() throws {
+        guard let data = try store.data(for: Self.account),
+              var entry = try? JSONDecoder().decode(Entry.self, from: data) else { return }
+        entry.digest = ""
+        try store.set(try JSONEncoder().encode(entry), for: Self.account)
     }
 
     public func status(of current: KeyBackupContents) -> Status {

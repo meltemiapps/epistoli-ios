@@ -26,15 +26,19 @@ public struct CloudRecord: Sendable, Equatable {
     public var assets: [String: Data]
     /// CloudKit's creation date (`___createTime`), set by the server. `nil` on records not saved yet.
     public var created: Date?
+    /// When the server last saved it (`___modTime`). Unlike the creation date, it changes when
+    /// somebody overwrites the record, so an old record can't lend its age to new content.
+    public var modified: Date?
 
     public init(type: String, name: String, strings: [String: String] = [:], bytes: [String: Data] = [:], assets: [String: Data] = [:],
-                created: Date? = nil) {
+                created: Date? = nil, modified: Date? = nil) {
         self.type = type
         self.name = name
         self.strings = strings
         self.bytes = bytes
         self.assets = assets
         self.created = created
+        self.modified = modified
     }
 }
 
@@ -60,11 +64,16 @@ public protocol CloudDatabase: Sendable {
     func createZone(_ name: String) async throws
     /// Shares our zone with these users only (read-write, no public access), adding any who aren't
     /// participants yet. Returns the share's URL.
-    func share(zone name: String, with users: [String]) async throws -> URL
+    /// - Parameter links: how many people to add whose iCloud user we don't know (further profiles,
+    ///   whose address names no user). Each gets a one-time link that only the first person to open
+    ///   it can use.
+    func share(zone name: String, with users: [String], links: Int) async throws -> (url: URL, oneTime: [URL])
     func save(_ record: CloudRecord, in zone: ZoneRef) async throws
     func record(named name: String, in zone: ZoneRef) async throws -> CloudRecord?
-    /// Changes in our zones (private database) and joined zones (shared database) since `state`.
-    func changes(since state: Data?) async throws -> CloudChanges
+    /// Changes in our zones (private database) and joined zones (shared database) since `state`,
+    /// leaving out zones for which `wanted` is false: they aren't downloaded, and are fetched in full
+    /// if they are wanted later.
+    func changes(since state: Data?, wanted: @Sendable (ZoneRef) -> Bool) async throws -> CloudChanges
     /// Public database. Security roles (docs/CLOUDKIT.md): no World access; signed-in users may
     /// create and read; only a record's creator may change or delete it.
     func savePublic(_ record: CloudRecord) async throws

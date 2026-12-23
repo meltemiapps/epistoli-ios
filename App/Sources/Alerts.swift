@@ -1,7 +1,11 @@
+#if os(iOS)
 import BackgroundTasks
+import UIKit
+#else
+import AppKit
+#endif
 import OSLog
 import SwiftUI
-import UIKit
 import UserNotifications
 
 /// The part of UNUserNotificationCenter the app uses, so tests can count the prompts.
@@ -26,7 +30,7 @@ final class AlertPermission {
     private let register: @MainActor () -> Void
 
     init(center: any AlertAuthorizing = UNUserNotificationCenter.current(), defaults: UserDefaults = .standard,
-         canPush: Bool, register: @escaping @MainActor () -> Void = { UIApplication.shared.registerForRemoteNotifications() }) {
+         canPush: Bool, register: @escaping @MainActor () -> Void = { Platform.registerForPushes() }) {
         self.center = center
         self.defaults = defaults
         self.canPush = canPush
@@ -47,18 +51,58 @@ final class AlertPermission {
 }
 
 /// Push and background-refresh entry points. Both only trigger a fetch.
-final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+@MainActor
+final class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
     nonisolated static let fetchRequested = Notification.Name("fetchRequested")
+    /// An alert that names a profile was opened; the object is the profile's ID.
+    nonisolated static let profileRequested = Notification.Name("profileRequested")
 
     nonisolated static var refreshTaskID: String { (Bundle.main.bundleIdentifier ?? "app") + ".refresh" }
 
-    func application(_ application: UIApplication,
-                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+    private func launched() {
         UNUserNotificationCenter.current().delegate = self
-        BackgroundRefresh.register(with: BGTaskScheduler.shared)
+        // Alerts were allowed earlier: register again, as Apple asks apps to do at every launch.
+        if UserDefaults.standard.bool(forKey: AlertPermission.askedKey) { Platform.registerForPushes() }
         #if DEBUG || DEMO_DATA
         if UserDefaults.standard.bool(forKey: "soak.refresh") { SoakRefresh.start() }
         #endif
+    }
+
+    /// In the app the chats update by themselves: no banner on top.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions {
+        // Our own alert that names a profile, posted while the app was in the background.
+        if notification.request.content.userInfo[UNUserNotificationCenter.profileKey] != nil { return await Platform.isActive ? [] : [.banner, .list] }
+        await MainActor.run { NotificationCenter.default.post(name: Self.fetchRequested, object: nil) }
+        return []
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard let profile = response.notification.request.content.userInfo[UNUserNotificationCenter.profileKey] as? String else { return }
+        await MainActor.run { NotificationCenter.default.post(name: Self.profileRequested, object: profile) }
+    }
+}
+
+#if os(macOS)
+extension AppDelegate: NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // The app is dark whatever the Mac's setting, and glass goes by the window, not by SwiftUI:
+        // without this it turns pale, and white text on it hard to read, on a Mac in light mode.
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        launched()
+    }
+
+    /// A CloudKit push: fetch. The alert itself (if any) is shown by the system.
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        NotificationCenter.default.post(name: Self.fetchRequested, object: nil)
+    }
+}
+#else
+extension AppDelegate: UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        BackgroundRefresh.register(with: BGTaskScheduler.shared)
+        launched()
         return true
     }
 
@@ -70,20 +114,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return .newData
     }
 
-    /// In the app the chats update by themselves: no banner on top.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
-        -> UNNotificationPresentationOptions {
-        await MainActor.run { NotificationCenter.default.post(name: Self.fetchRequested, object: nil) }
-        return []
-    }
-
     nonisolated static func scheduleRefresh() {
         let request = BGAppRefreshTaskRequest(identifier: refreshTaskID)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         try? BGTaskScheduler.shared.submit(request)
     }
 }
+#endif
 
+#if os(iOS)
 // MARK: Background refresh
 
 /// A background task as the refresh handler uses it (BGTask, or a stand-in in tests).
@@ -186,7 +225,7 @@ enum SoakRefresh {
             let defaults = UserDefaults.standard
             let count = defaults.integer(forKey: "soak.refreshCount") + 1
             defaults.set(count, forKey: "soak.refreshCount")
-            Logger(subsystem: "com.meltemiapps.epistoli", category: "soak").notice("soak refresh \(count, privacy: .public)")
+            Logger(subsystem: Bundle.main.bundleIdentifier ?? "app", category: "soak").notice("soak refresh \(count, privacy: .public)")
         }
         let capture = Capture()
         BackgroundRefresh.register(with: capture)
@@ -199,6 +238,21 @@ enum SoakRefresh {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { _ = scheduler.perform(launch, with: AppDelegate.refreshTaskID) }
             }
             DispatchQueue.global(qos: .background).async { handler(FakeTask()) }
+        }
+    }
+}
+#endif
+#endif
+
+#if os(macOS) && (DEBUG || DEMO_DATA)
+/// Soak test only: asks for a fetch every 15 seconds, as pushes would.
+enum SoakRefresh {
+    @MainActor static func start() {
+        UserDefaults.standard.set(0, forKey: "soak.refreshCount")
+        Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in
+            let defaults = UserDefaults.standard
+            defaults.set(defaults.integer(forKey: "soak.refreshCount") + 1, forKey: "soak.refreshCount")
+            NotificationCenter.default.post(name: AppDelegate.fetchRequested, object: nil)
         }
     }
 }

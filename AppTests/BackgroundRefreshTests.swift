@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import BackgroundTasks
 import Testing
@@ -108,3 +109,4 @@ struct BackgroundRefreshTests {
         var value: Int { lock.lock(); defer { lock.unlock() }; return count }
     }
 }
+#endif

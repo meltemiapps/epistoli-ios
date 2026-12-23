@@ -44,7 +44,13 @@ public struct KeychainStore: SecretStore {
     }
 
     public func set(_ data: Data, for account: String) throws {
-        try delete(account)
+        // Changed in place, so that stopping halfway leaves the old value and never nothing.
+        let changed = SecItemUpdate(base(account) as CFDictionary, [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ] as CFDictionary)
+        if changed == errSecSuccess { return }
+        guard changed == errSecItemNotFound else { throw SealedStorageError.keychain(changed) }
         var attributes = base(account)
         attributes[kSecValueData as String] = data
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly

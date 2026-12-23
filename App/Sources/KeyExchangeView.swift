@@ -1,6 +1,5 @@
 @preconcurrency import AVFoundation
 import SwiftUI
-import UIKit
 import EpistoliCore
 import KeyExchange
 import SealedCrypto
@@ -72,7 +71,7 @@ struct MyCodeView: View {
             }
 
             Button {
-                UIPasteboard.general.string = code
+                Platform.copy(code)
                 copied = true
             } label: {
                 Label(copied ? "Copied" : "Copy code as text", systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -113,69 +112,17 @@ struct FingerprintView: View {
 
 // MARK: - Scan
 
-struct ScanView: View {
-    @Environment(Router.self) private var router
-    @State private var pasted = ""
-    @State private var error: String?
+/// The demo's viewfinder: 250 pt dark tile with a white square.
+struct CameraTile: View {
+    let onCode: (String) -> Void
+    @Environment(\.openURL) private var openURL
     @State private var cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
 
     var body: some View {
-        Card(spacing: 14, padding: 20, radius: 28, alignment: .center) {
-            camera
-            Text("Point at the other person's \(Brand.displayName) code")
-                .font(.system(size: 14)).multilineTextAlignment(.center).opacity(0.95)
-            Text("Scanning in person marks the contact as Verified.")
-                .font(.system(size: 13)).multilineTextAlignment(.center).opacity(0.85)
-        }
-
-        Card {
-            Text("Or paste a code").font(.system(size: 16, weight: .semibold))
-            TextField("", text: $pasted, prompt: Text("KEY:…").foregroundStyle(.white.opacity(0.7)), axis: .vertical)
-                .lineLimit(3...6)
-                .font(.system(size: 12, design: .monospaced))
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
-                .fieldStyle()
-                .accessibilityLabel("Code")
-                .accessibilityIdentifier("scan.paste.field")
-            HStack(spacing: 8) {
-                PasteButton(payloadType: String.self) { strings in
-                    if let first = strings.first { pasted = first; check(first, source: .receivedOtherwise) }
-                }
-                .buttonBorderShape(.roundedRectangle(radius: 14))
-                .tint(.white.opacity(0.24))
-                .labelStyle(.titleAndIcon)
-                Button("Check code") { check(pasted, source: .receivedOtherwise) }
-                    .buttonStyle(AccentButtonStyle(height: 44))
-                    .disabled(pasted.isEmpty)
-                    .accessibilityIdentifier("scan.paste.check")
-            }
-            if let error {
-                Text(error).font(.system(size: 13, weight: .semibold))
-                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(red: 120 / 255, green: 20 / 255, blue: 20 / 255).opacity(0.45), in: .rect(cornerRadius: 14))
-                    .accessibilityIdentifier("scan.error")
-            }
-            Text("A code you received as text, by message or email, adds the contact as Unverified.")
-                .font(.system(size: 12)).opacity(0.88)
-        }
-        .toolbar {
-            // The keyboard covers the card's button once a long code is pasted.
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Check code") { check(pasted, source: .receivedOtherwise) }
-                    .disabled(pasted.isEmpty)
-                    .accessibilityIdentifier("scan.paste.check.keyboard")
-            }
-        }
-    }
-
-    /// The demo's viewfinder: 250 pt dark tile with a white square.
-    @ViewBuilder private var camera: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 24, style: .continuous).fill(.black.opacity(0.45))
             if QRScannerView.isCameraAvailable && cameraStatus == .authorized {
-                QRScannerView { text in check(text, source: .scannedInPerson) }
+                QRScannerView { text in onCode(text) }
                     .clipShape(.rect(cornerRadius: 24, style: .continuous))
             }
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -208,11 +155,70 @@ struct ScanView: View {
                 .frame(width: 160)
             default:
                 Button("Turn on camera in Settings") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    if let url = Platform.cameraSettings { openURL(url) }
                 }
                 .buttonStyle(SoftButtonStyle(height: 40))
             }
         }
+    }
+}
+
+struct ScanView: View {
+    @Environment(Router.self) private var router
+    @State private var pasted = ""
+    @State private var error: String?
+
+    var body: some View {
+        Card(spacing: 14, padding: 20, radius: 28, alignment: .center) {
+            CameraTile { check($0, source: .scannedInPerson) }
+            Text("Point at the other person's \(Brand.displayName) code")
+                .font(.system(size: 14)).multilineTextAlignment(.center).opacity(0.95)
+            Text("Scanning in person marks the contact as Verified.")
+                .font(.system(size: 13)).multilineTextAlignment(.center).opacity(0.85)
+        }
+
+        Card {
+            Text("Or paste a code").font(.system(size: 16, weight: .semibold))
+            TextField("", text: $pasted, prompt: Text("KEY:…").foregroundStyle(.white.opacity(0.7)), axis: .vertical)
+                .lineLimit(3...6)
+                .font(.system(size: 12, design: .monospaced))
+                .typesCapitals()
+                .autocorrectionDisabled()
+                .fieldStyle()
+                .accessibilityLabel("Code")
+                .accessibilityIdentifier("scan.paste.field")
+            HStack(spacing: 8) {
+                PasteButton(payloadType: String.self) { strings in
+                    if let first = strings.first { pasted = first; check(first, source: .receivedOtherwise) }
+                }
+                .buttonBorderShape(.roundedRectangle(radius: 14))
+                .tint(.white.opacity(0.24))
+                .labelStyle(.titleAndIcon)
+                Button("Check code") { check(pasted, source: .receivedOtherwise) }
+                    .buttonStyle(AccentButtonStyle(height: 44))
+                    .disabled(pasted.isEmpty)
+                    .accessibilityIdentifier("scan.paste.check")
+            }
+            if let error {
+                Text(error).font(.system(size: 13, weight: .semibold))
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(red: 120 / 255, green: 20 / 255, blue: 20 / 255).opacity(0.45), in: .rect(cornerRadius: 14))
+                    .accessibilityIdentifier("scan.error")
+            }
+            Text("A code you received as text, by message or email, adds the contact as Unverified.")
+                .font(.system(size: 12)).opacity(0.88)
+        }
+        #if os(iOS)
+        .toolbar {
+            // The keyboard covers the card's button once a long code is pasted.
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Check code") { check(pasted, source: .receivedOtherwise) }
+                    .disabled(pasted.isEmpty)
+                    .accessibilityIdentifier("scan.paste.check.keyboard")
+            }
+        }
+        #endif
     }
 
     private func check(_ text: String, source: KeySource) {
@@ -257,6 +263,9 @@ struct ScanResultView: View {
             case .failure(.ownCode):
                 refusal("This is your own code", systemImage: "person.crop.circle",
                         detail: "Scan a family member's code instead.")
+            case .failure(.keyTooLarge):
+                refusal("This key can't be used", systemImage: "exclamationmark.triangle",
+                        detail: "It is far larger than a real key.")
             case .failure(.keyBelongsToAnotherContact(let other)):
                 refusal("Key already in use", systemImage: "exclamationmark.triangle",
                         detail: "This key belongs to your contact \(other). Codes can't be shared between people.")

@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
+    @Environment(ProfileManager.self) private var profiles
     @State private var debugMessage: String?
 
     var body: some View {
@@ -12,6 +13,14 @@ struct SettingsView: View {
             VStack(spacing: 0) {
                 SettingsRow(title: "Appearance", systemImage: "paintpalette") { router.open(.appearance) }
                     .accessibilityIdentifier("settings.appearance")
+                Rectangle().fill(.white.opacity(0.18)).frame(height: 1)
+                SettingsRow(title: "Linked devices", systemImage: "laptopcomputer.and.iphone",
+                            value: model.currentDevices.count > 1 ? "\(model.currentDevices.count)" : nil) { router.open(.linkedDevices) }
+                    .accessibilityIdentifier("settings.devices")
+                Rectangle().fill(.white.opacity(0.18)).frame(height: 1)
+                SettingsRow(title: "Profiles", systemImage: "person.2",
+                            value: profiles.hasSeveral ? profiles.name(of: profiles.active) : nil) { router.open(.profiles) }
+                    .accessibilityIdentifier("settings.profiles")
             }
             .glass(22)
 
@@ -24,7 +33,7 @@ struct SettingsView: View {
                     FingerprintView(fingerprint: identity.fingerprint, title: "Your fingerprint")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
-                    Text("Your key is kept on this device. A backup is encrypted with your passphrase before it goes to your own iCloud; without the passphrase nobody can open it.")
+                    Text("Your key is kept on this device\(model.currentDevices.count > 1 ? " and on the devices you linked" : ""). A backup is encrypted with your passphrase before it goes to your own iCloud; without the passphrase nobody can open it.")
                         .font(.system(size: 12)).opacity(0.88)
                 }
                 BackupCard()
@@ -87,7 +96,7 @@ struct BackupCard: View {
         switch model.backupStatus {
         case .none: ("Not backed up", true)
         case .upToDate(let date): ("Backed up \(date.formatted(date: .abbreviated, time: .shortened))", false)
-        case .outOfDate(let date): ("Out of date: contacts changed since \(date.formatted(date: .abbreviated, time: .shortened))", true)
+        case .outOfDate(let date): ("Out of date: contacts or key changed since \(date.formatted(date: .abbreviated, time: .shortened))", true)
         }
     }
 
@@ -165,6 +174,7 @@ struct BackupCard: View {
 struct SettingsRow: View {
     let title: String
     let systemImage: String
+    var value: String? = nil
     let action: () -> Void
 
     var body: some View {
@@ -173,6 +183,7 @@ struct SettingsRow: View {
                 Image(systemName: systemImage).font(.system(size: 17)).frame(width: 24)
                 Text(title).font(.system(size: 16))
                 Spacer()
+                if let value { Text(value).font(.system(size: 15)).lineLimit(1).opacity(0.85) }
                 Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).opacity(0.6)
             }
             .padding(.horizontal, 16)

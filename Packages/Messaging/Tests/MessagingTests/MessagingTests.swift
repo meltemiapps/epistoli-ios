@@ -132,11 +132,11 @@ private func contains(_ haystack: Data, _ needle: String) -> Bool {
         let atNikos = try nikos.store.messages(in: chat.id)
         guard case .attachment(let info) = atNikos[0].content else { Issue.record("not an attachment"); return }
         #expect(info.name == "beach.jpg" && info.size == photo.count && info.source == .photos)
-        #expect(try nikos.store.attachmentData(info.blob) == photo)
+        #expect(try nikos.store.attachmentData(of: atNikos[0].id) == photo)
         #expect(atNikos[0].id == sent.id)
         guard case .attachment(let back) = try maria.store.messages(in: chat.id)[1].content else { Issue.record("not an attachment"); return }
         #expect(back.source == .iCloudDrive && back.detail.hasSuffix("from iCloud Drive"))
-        #expect(try maria.store.attachmentData(back.blob) == pdf)
+        #expect(try maria.store.attachmentData(of: maria.store.messages(in: chat.id)[1].id) == pdf)
     }
 
     @Test func pgpOffIsSignedButReadable() async throws {

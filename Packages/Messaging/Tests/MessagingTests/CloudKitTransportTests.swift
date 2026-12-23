@@ -139,10 +139,10 @@ private func contains(_ haystack: Data, _ needle: String) -> Bool { haystack.ran
         try await nikos.messenger.send(attachment: OutgoingAttachment(data: pdf, name: "recipe.pdf", mime: "application/pdf", source: .files), in: chat)
         #expect(try await maria.messenger.receive().received == 1)
 
-        guard case .attachment(let a) = try nikos.store.messages(in: chat)[0].content,
-              case .attachment(let b) = try maria.store.messages(in: chat)[1].content else { Issue.record("no attachments"); return }
-        #expect(try nikos.store.attachmentData(a.blob) == photo)
-        #expect(try maria.store.attachmentData(b.blob) == pdf)
+        guard case .attachment = try nikos.store.messages(in: chat)[0].content,
+              case .attachment = try maria.store.messages(in: chat)[1].content else { Issue.record("no attachments"); return }
+        #expect(try nikos.store.attachmentData(of: nikos.store.messages(in: chat)[0].id) == photo)
+        #expect(try maria.store.attachmentData(of: maria.store.messages(in: chat)[1].id) == pdf)
     }
 
     @Test func appleSeesOnlyCiphertextWithPGPOn() async throws {
@@ -214,11 +214,11 @@ private func contains(_ haystack: Data, _ needle: String) -> Bool { haystack.ran
         let url = try #require(await cloud.zones[maria.user]?.values.first?.url)
         // The share has no public access: someone who isn't a participant can't accept it.
         await #expect(throws: MockCloud.Failure.notPermitted) {
-            try await eleni.transport.join(Invitation(from: maria.identity.address, conversation: chat, link: url.absoluteString))
+            try await eleni.transport.join(Invitation(from: maria.identity.address, conversation: chat, link: url.absoluteString), mayWrite: true)
         }
         // Links that aren't iCloud share links are refused before CloudKit sees them.
         await #expect(throws: TransportError.invalidLink) {
-            try await nikos.transport.join(Invitation(from: maria.identity.address, conversation: chat, link: "http://example.com/x"))
+            try await nikos.transport.join(Invitation(from: maria.identity.address, conversation: chat, link: "http://example.com/x"), mayWrite: true)
         }
     }
 

@@ -90,31 +90,40 @@ final class AttachFlows: XCTestCase {
             if onMyDevice.waitForExistence(timeout: 10) { Self.press(onMyDevice) }
         }
         XCTAssertTrue(file.waitForExistence(timeout: 20), "\(Self.fileName) in the Files picker")
-        Self.press(file)
-        let open = app.buttons["Open"]
-        if open.waitForExistence(timeout: 2) { Self.press(open) }
+        // A tap while the list is still sliding in is ignored, so let it settle, and try once more.
+        // In icon view the middle of the cell is the file's name, which doesn't take taps; its picture does.
+        for _ in 0..<2 {
+            sleep(2)
+            guard file.exists else { return }
+            file.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+            let open = app.buttons["Open"]
+            if open.waitForExistence(timeout: 2) { Self.press(open) }
+            if file.waitForNonExistence(timeout: 4) { return }
+        }
     }
 
-    private func attachAll(in chat: String) {
+    private func attachPhoto(in chat: String) {
         open(chat: chat)
-
-        var before = sent
+        let before = sent
         choose("photos")
         pickPhoto()
         waitForSent(before, "photo")
         shot("\(chat)-photos-sent")
+    }
 
-        before = sent
-        choose("files")
-        pickFile()
-        waitForSent(before, "file from Files")
-        shot("\(chat)-files-sent")
-
-        before = sent
-        choose("iCloudDrive")
-        pickFile()
-        waitForSent(before, "file from the iCloud Drive button")
-        shot("\(chat)-icloud-sent")
+    private func attachFiles(in chat: String) throws {
+        // Files opens a file by its ID, which the system refuses on an external disk ("can't resolve
+        // fid … Operation not permitted" in the simulator's log): the tap is taken, nothing happens.
+        let home = ProcessInfo.processInfo.environment["SIMULATOR_SHARED_RESOURCES_DIRECTORY"] ?? ""
+        try XCTSkipIf(home.hasPrefix("/Volumes/"), "Files can't hand over a file on a simulator kept on an external disk")
+        open(chat: chat)
+        for (source, what) in [("files", "file from Files"), ("iCloudDrive", "file from the iCloud Drive button")] {
+            let before = sent
+            choose(source)
+            pickFile()
+            waitForSent(before, what)
+            shot("\(chat)-\(source)-sent")
+        }
     }
 
     // MARK: Tests
@@ -131,9 +140,11 @@ final class AttachFlows: XCTestCase {
         }
     }
 
-    func test1_AttachInDirectChat() { attachAll(in: "Alex") }
+    func test1_PhotoInDirectChat() { attachPhoto(in: "Alex") }
+    func test1_PhotoInGroup() { attachPhoto(in: "Οικογένεια") }
 
-    func test2_AttachInGroup() { attachAll(in: "Οικογένεια") }
+    func test2_FilesInDirectChat() throws { try attachFiles(in: "Alex") }
+    func test2_FilesInGroup() throws { try attachFiles(in: "Οικογένεια") }
 
     /// The sheet's Cancel closes it without opening anything.
     func test3_CancelClosesSheet() {

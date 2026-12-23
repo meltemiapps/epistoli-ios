@@ -25,21 +25,45 @@ final class AppModel {
     private(set) var revision = 0
     /// The last send that failed, shown in the chat.
     var sendError: String?
-    /// Onboarding: a sealed key backup exists for this account (see `lookForBackup`).
-    fileprivate(set) var foundBackup: Data?
+    /// Onboarding: sealed key backups in this iCloud account (see `lookForBackup`).
+    fileprivate(set) var foundBackups: [Data] = []
+    var foundBackup: Data? { foundBackups.first }
+    /// Onboarding: the passphrase opened more than one backup, so the person chooses.
+    fileprivate(set) var restoreChoices: [KeyBackupContents] = []
+    /// Every device linked to this identity, this one included. Empty when there are none.
+    fileprivate(set) var linkedDevices: [LinkedDevice] = []
+    /// First screen: another device unlinked this one, so its key and chats were erased.
+    private(set) var wasUnlinked = false
     fileprivate(set) var backupStatus: KeyBackupLedger.Status = .none
     /// Ask "Back up now?" (after a new contact or key).
     var offerBackup = false
-    private var env: AppEnvironment?
+    private(set) var env: AppEnvironment?
+    let profile: ProfileID
+    /// The other profiles on this device (`ProfileManager`).
+    @ObservationIgnored var siblings: @MainActor () -> [Sibling] = { [] }
+    @ObservationIgnored var onReceive: @MainActor (ReceiveReport) -> Void = { _ in }
+    /// This profile's key was erased from this device.
+    @ObservationIgnored var onLeave: @MainActor () -> Void = {}
+    /// The same, because another device unlinked this one. The name of the profile it was.
+    @ObservationIgnored var onUnlinked: @MainActor (String) -> Void = { _ in }
+    fileprivate var engine: SyncEngine?
+    private var pass: Task<Void, Never>?
+    private var pushing: Task<Void, Never>?
     /// Opens the stores again after "Erase key from this device".
     private let makeEnvironment: () throws -> AppEnvironment
     /// Per-install preferences ("backup.offeredOnce"); tests pass their own.
     private let defaults: UserDefaults
     private var messenger: Messenger?
+    /// Messages on their way out, which a key change waits for.
+    private var sending = 0
+    /// Our contacts no longer fit in the item linked devices read, so they aren't kept in step.
+    private(set) var syncTooLarge = false
     private var receiving: Task<Void, Never>?
 
-    init(environment: @escaping () throws -> AppEnvironment = AppEnvironment.live, defaults: UserDefaults = .standard) {
+    init(environment: @escaping () throws -> AppEnvironment = { try AppEnvironment.live() }, defaults: UserDefaults = .standard,
+         profile: ProfileID = .first) {
         makeEnvironment = environment
+        self.profile = profile
         self.defaults = defaults
         phase = .onboarding
         open()
@@ -51,15 +75,24 @@ final class AppModel {
         identity = nil
         contacts = []
         conversations = []
-        foundBackup = nil
+        foundBackups = []
+        restoreChoices = []
+        linkedDevices = []
         do {
-            let opened = try makeEnvironment()
+            var opened = try makeEnvironment()
+            if try opened.sync.isInstalling() {
+                // The app stopped while it was being linked. This copy has the key but no other
+                // device can remove it, so start again.
+                try opened.eraseFromDevice()
+                opened = try makeEnvironment()
+            }
             let identity = try opened.identities.load()
             // A key with the database already there is an install from before the marker existed,
             // not a reinstall: mark it, so updating the app doesn't ask "Welcome back".
             if identity != nil, opened.databaseExisted, !opened.installMarker.exists, !opened.installMarker.isPending {
                 try opened.installMarker.write()
             }
+            if let identity { try opened.sync.finishKeyChange(current: identity.fingerprint.hex) }
             env = opened
             self.identity = identity
             contacts = try opened.contacts.all()
@@ -77,17 +110,32 @@ final class AppModel {
         refreshBackupStatus()
     }
 
+    /// The app came to the front. If the data couldn't be opened before, because the device was
+    /// still locked for example, try again.
+    func retryIfFailed() {
+        guard case .failed = phase else { return }
+        open()
+        if phase == .ready { startReceiving() }
+    }
+
     /// Onboarding or a restore finished: this install is set up.
     private func becomeReady() throws {
         try env?.installMarker.write()
+        // Reinstalled with its key still here: the same linked device as before.
+        if let env, let id = env.linkedDevice() { try env.sync.resume(as: id) }
         phase = .ready
         makeMessenger()
         startReceiving()
     }
 
     private func makeMessenger() {
-        guard phase == .ready, let env, let identity, let transport = try? env.transport(for: identity) else { messenger = nil; return }
-        messenger = Messenger(identity: identity, contacts: env.contacts, store: env.conversations, transport: transport)
+        guard phase == .ready, let env, let identity, let transport = try? env.transport(for: identity) else {
+            messenger = nil; engine = nil; return
+        }
+        messenger = Messenger(identity: identity, contacts: env.contacts, store: env.conversations, transport: transport,
+                              previousKeys: (try? env.identities.previousKeys()) ?? [])
+        engine = SyncEngine(identity: identity, contacts: env.contacts, conversations: env.conversations, store: env.sync, cloud: env.items)
+        reloadDevices()
         reloadConversations()
         if let cloud = transport as? CloudKitTransport {
             // "New message" pushes; only a hint to fetch, so a failure here just means fewer alerts.
@@ -105,8 +153,10 @@ final class AppModel {
     /// With CloudKit, the address is our iCloud user, so this needs iCloud to be signed in.
     func createIdentity(name: String) async throws {
         guard let env else { return }
-        if let address = try await env.newAddress() {
-            identity = try env.identities.create(displayName: name, address: address)
+        if let main = try await env.newAddress() {
+            // A further profile gets a random address, so it has nothing in common with the first.
+            let taken = siblings().contains { $0.identity.address == main }
+            identity = try env.identities.create(displayName: name, address: profile.isFirst && !taken ? main : .newProfile())
         } else {
             identity = try env.identities.create(displayName: name)
         }
@@ -238,15 +288,70 @@ final class AppModel {
         }
     }
 
+    ///
+    /// One pass at a time. A call during a pass gets a pass of its own afterwards: the push that
+    /// caused it may be about something the running pass has already gone by.
     func receiveNow() async {
-        guard let messenger else { return }
-        let report = await Task.detached { try? await messenger.receive() }.value
-        if let report, report.received > 0 || report.joined > 0 {
+        let previous = pass
+        let next = Task { await previous?.value; await self.receivePass() }
+        pass = next
+        await next.value
+    }
+
+    private func receivePass() async {
+        guard let env, let messenger, let engine else { return }
+        let store = env.sync, identities = env.identities
+        let (report, synced) = await Task.detached { () -> (ReceiveReport?, SyncReport?) in
+            var report = try? await messenger.receive()
+            let synced = try? await engine.sync()
+            if synced?.contactsChanged == true, synced?.unlinked != true {
+                // Another device added someone or took their new key: set-aside messages may open now.
+                try? await messenger.retryRejected()
+                if let more = try? await messenger.receive() {
+                    report = report ?? ReceiveReport()
+                    report?.received += more.received
+                    report?.joined += more.joined
+                    report?.fromOwnDevices += more.fromOwnDevices
+                }
+            }
+            if synced?.unlinked != true {
+                await messenger.deliverAnnouncements(from: store, previousKeys: (try? identities.previousKeys()) ?? [])
+            }
+            return (report, synced)
+        }.value
+        // Erased, restored or changed its key meanwhile: this pass is about an earlier state.
+        guard self.engine === engine else { return }
+        if synced?.unlinked == true { return leaveBecauseUnlinked() }
+        if let synced { syncTooLarge = synced.tooLarge }
+        let received = report.map { $0.received > 0 || $0.joined > 0 || $0.fromOwnDevices > 0 } ?? false
+        if received || synced?.changed == true {
             try? reloadContacts()   // a group can introduce new members
             reloadConversations()
+            reloadDevices()
             refreshBackupStatus()
         }
+        if let report { onReceive(report) }
     }
+
+    /// The chat is on screen: everything in it has been read, here and on linked devices.
+    func markRead(_ id: ConversationID) {
+        guard let env, conversation(id)?.unread ?? 0 > 0, (try? env.conversations.markRead(id)) == true else { return }
+        reloadConversations()
+        pushSoon()
+    }
+
+    /// Tells linked devices about a change here within a second or two, rather than on the next pass.
+    fileprivate func pushSoon() {
+        guard linkedDevices.count > 1, let engine else { return }
+        pushing?.cancel()
+        pushing = Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            await Task.detached { try? await engine.push() }.value
+        }
+    }
+
+    var unreadTotal: Int { conversations.reduce(0) { $0 + $1.unread } }
 
     private func reloadConversations() {
         conversations = (try? env?.conversations.conversations()) ?? []
@@ -271,8 +376,13 @@ final class AppModel {
         return (try? env?.conversations.messages(in: id)) ?? []
     }
 
-    func attachmentData(_ info: AttachmentInfo) -> Data? {
-        try? env?.conversations.attachmentData(info.blob)
+    func attachmentData(of message: ChatMessage) -> Data? {
+        try? env?.conversations.attachmentData(of: message.id)
+    }
+
+    /// `false` for a file that stayed on the phone when this device was linked.
+    func hasAttachment(_ message: ChatMessage) -> Bool {
+        (try? env?.conversations.hasAttachmentData(of: message.id)) ?? false
     }
 
     /// The chat's name: the contact's name for a direct chat, the title for a group.
@@ -303,6 +413,7 @@ final class AppModel {
         guard let messenger else { throw MessagingError.noRecipients }
         let group = try messenger.createGroup(title: title, members: members)
         reloadConversations()
+        pushSoon()
         return group.id
     }
 
@@ -324,6 +435,8 @@ final class AppModel {
             sendError = "Couldn't send: messaging hasn't started yet. Try again in a moment."
             return
         }
+        sending += 1
+        defer { sending -= 1 }
         let result: Result<ChatMessage, any Error> = await Task.detached {
             do { return .success(try await action(messenger)) } catch { return .failure(error) }
         }.value
@@ -371,12 +484,13 @@ extension AppModel {
     /// (each time when a backup exists; once ever when there is none yet).
     fileprivate func contactsChanged(prompt: Bool) {
         refreshBackupStatus()
+        pushSoon()
         guard prompt else { return }
         switch backupStatus {
         case .outOfDate: offerBackup = true
         case .none:
-            if !defaults.bool(forKey: Self.offeredOnceKey) {
-                defaults.set(true, forKey: Self.offeredOnceKey)
+            if !defaults.bool(forKey: offeredKey) {
+                defaults.set(true, forKey: offeredKey)
                 offerBackup = true
             }
         case .upToDate: break
@@ -387,14 +501,16 @@ extension AppModel {
     /// shared loopback folder).
     func lookForBackup() async {
         guard let env, identity == nil else { return }
-        let store = env.backups
-        foundBackup = await Task.detached { try? await store.fetch() }.value
+        let here = siblings()
+        let found = await Task.detached { try? await env.restorableBackups(excluding: here) }.value ?? []
+        // The person may have linked or created a key while this was looking.
+        if identity == nil { foundBackups = found }
     }
 
     /// The sealed backup in iCloud. Throws `KeyBackupError.noBackup` if there is none.
     func fetchBackup() async throws -> Data {
-        guard let env else { throw KeyBackupError.noBackup }
-        let store = env.backups
+        guard let env, let identity else { throw KeyBackupError.noBackup }
+        let store = env.backupStore(for: identity)
         guard let sealed = try await Task.detached(operation: { try await store.fetch() }).value else { throw KeyBackupError.noBackup }
         return sealed
     }
@@ -417,22 +533,43 @@ extension AppModel {
     /// chats stay. Afterwards the backup is up to date, dated when it was made.
     func restore(_ contents: KeyBackupContents) throws {
         guard let env else { throw KeyBackupError.noBackup }
+        try refuseIfOnThisDevice(contents.address)
+        let changesKey = identity != nil && restoreChangesKey(contents)
         stopMessaging()
         // If the restore fails, keep messaging with whatever key is in place.
         defer { if phase == .ready, messenger == nil { makeMessenger(); startReceiving() } }
         identity = try KeyBackup.restore(contents, identities: env.identities, contacts: env.contacts)
+        // Another identity: the devices linked to the old one have nothing to do with it.
+        if changesKey { try env.sync.reset() }
         try reloadContacts()
         if let restored = try currentBackupContents() { try env.ledger.record(restored, at: contents.createdAt) }
-        foundBackup = nil
+        foundBackups = []
+        restoreChoices = []
         refreshBackupStatus()
         reloadConversations()
         try becomeReady()
     }
 
-    /// Onboarding: restores the backup found by `lookForBackup`.
+    /// Onboarding: restores the backup found by `lookForBackup`. An account can hold several, one
+    /// for each profile; if the passphrase opens more than one, `restoreChoices` lists them.
     func restoreBackup(passphrase: String) async throws {
-        guard let sealed = foundBackup else { throw KeyBackupError.noBackup }
-        try restore(try await openBackup(sealed, passphrase: passphrase))
+        guard !foundBackups.isEmpty else { throw KeyBackupError.noBackup }
+        var opened: [KeyBackupContents] = [], failure: (any Error)?
+        for sealed in foundBackups {
+            do { opened.append(try await openBackup(sealed, passphrase: passphrase)) } catch { failure = failure ?? error }
+        }
+        switch opened.count {
+        case 0: throw failure ?? KeyBackupError.noBackup
+        case 1: try restore(opened[0])
+        default: restoreChoices = opened
+        }
+    }
+
+    func cancelRestoreChoice() { restoreChoices = [] }
+
+    /// One identity can't be two profiles on one device.
+    fileprivate func refuseIfOnThisDevice(_ address: String) throws {
+        if siblings().contains(where: { $0.identity.address.rawValue == address }) { throw ProfileError.alreadyOnThisDevice }
     }
 
     /// Settings › Erase key from this device: only while the backup is up to date, so the key and
@@ -441,32 +578,77 @@ extension AppModel {
     func eraseFromDevice() throws {
         guard let env else { return }
         guard case .upToDate = backupStatus else { throw EraseError.backupNotUpToDate }
+        try erase(env)
+    }
+
+    private func erase(_ env: AppEnvironment) throws {
         stopMessaging()
         try env.eraseFromDevice()
-        defaults.removeObject(forKey: Self.offeredOnceKey)   // as on a new install
+        defaults.removeObject(forKey: offeredKey)   // as on a new install
         self.env = nil
-        open()
+        if profile.isFirst { open() }
+        onLeave()
+    }
+
+    /// A further profile that was never set up.
+    func discard() {
+        stopMessaging()
+        try? env?.eraseFromDevice()
+        env = nil
+    }
+
+    /// Another device removed this one from the list: nothing of the profile may stay here.
+    fileprivate func leaveBecauseUnlinked() {
+        guard let env else { return }
+        let name = identity?.displayName ?? ""
+        do {
+            try erase(env)
+            wasUnlinked = true
+            onUnlinked(name)
+        } catch {
+            phase = .failed("This device was unlinked, but its data couldn't be erased: \(error.localizedDescription)")
+        }
     }
 
     enum EraseError: Error { case backupNotUpToDate }
 
     nonisolated static let offeredOnceKey = "backup.offeredOnce"
+    private var offeredKey: String { Self.offeredOnceKey + profile.suffix }
 
     private func stopMessaging() {
         receiving?.cancel()
         receiving = nil
+        pushing?.cancel()
+        engine?.halt()
         messenger = nil
+        engine = nil
     }
 
-    func skipRestore() { foundBackup = nil }
+    /// `stopMessaging`, and waits for whatever was under way with the present key.
+    private func finishMessaging() async {
+        let last = engine
+        stopMessaging()
+        while let running = pass {
+            await running.value
+            if pass == running { pass = nil }
+        }
+        while sending > 0 { try? await Task.sleep(for: .milliseconds(50)) }
+        await last?.stop()
+    }
+
+    func skipRestore() { foundBackups = []; restoreChoices = [] }
 
     /// Seals the identity and contacts with `passphrase` and replaces the backup in iCloud.
-    /// - Parameter checkingExisting: "Back up now" with the existing passphrase: it must open the
-    ///   backup already in iCloud, so a typo can't silently change the passphrase.
-    func backUp(passphrase: String, checkingExisting: Bool) async throws {
-        guard let env, let contents = try currentBackupContents() else { return }
-        let store = env.backups
+    /// - Parameters:
+    ///   - checkingExisting: "Back up now" with the existing passphrase: it must open the backup
+    ///     already in iCloud, so a typo can't silently change the passphrase.
+    ///   - replacing: a new passphrase was asked for. Otherwise a backup made by another linked
+    ///     device isn't replaced: this device doesn't know about it.
+    func backUp(passphrase: String, checkingExisting: Bool, replacing: Bool = false) async throws {
+        guard let env, let identity, let contents = try currentBackupContents() else { return }
+        let store = env.backupStore(for: identity), isShared = currentDevices.count > 1
         try await Task.detached {
+            if isShared, !checkingExisting, !replacing, try await store.fetch() != nil { throw ProfileError.backedUpElsewhere }
             if checkingExisting {
                 guard let existing = try await store.fetch() else { throw KeyBackupError.noBackup }
                 _ = try KeyBackup.open(existing, passphrase: passphrase)
@@ -479,14 +661,19 @@ extension AppModel {
     }
 
     func deleteBackup() async throws {
-        guard let env else { return }
-        let store = env.backups
+        guard let env, let identity else { return }
+        let store = env.backupStore(for: identity)
         try await Task.detached { try await store.delete() }.value
         try env.ledger.clear()
         refreshBackupStatus()
     }
 
     static func describe(backupError error: any Error) -> String {
+        if let error = error as? ProfileError { return error.localizedDescription }
+        return describe(keyBackupError: error)
+    }
+
+    private static func describe(keyBackupError error: any Error) -> String {
         switch error as? KeyBackupError {
         case .wrongPassphraseOrDamaged: "That passphrase doesn't open the backup. Check each word against your written copy."
         case .passphraseTooShort: "Use at least \(Passphrase.minimumLength) characters, or the six suggested words."
@@ -497,6 +684,152 @@ extension AppModel {
         case nil:
             (error as? TransportError) == .accountUnavailable
                 ? "Sign in to iCloud in the Settings app first: the backup is kept in your own iCloud."
+                : "Couldn't reach iCloud: \(error.localizedDescription)"
+        }
+    }
+}
+
+enum ProfileError: Error, LocalizedError {
+    case alreadyOnThisDevice
+    case backedUpElsewhere
+    var errorDescription: String? {
+        switch self {
+        case .alreadyOnThisDevice: "This key is already on this device, as another of your profiles."
+        case .backedUpElsewhere: "Another of your devices has already made a backup. Enter its passphrase to update it, or choose a new one."
+        }
+    }
+}
+
+// MARK: Linked devices
+
+extension AppModel {
+    var thisDevice: UUID? { try? env?.sync.thisDevice() }
+
+    /// Linked devices that haven't been removed, this one first.
+    var currentDevices: [LinkedDevice] {
+        let me = thisDevice
+        return linkedDevices.filter { !$0.isRemoved }.sorted { ($0.id == me ? 0 : 1, $0.linkedAt) < ($1.id == me ? 0 : 1, $1.linkedAt) }
+    }
+
+    fileprivate func reloadDevices() { linkedDevices = (try? env?.sync.devices()) ?? [] }
+
+    /// First screen › Link to my phone: makes the QR code.
+    func startLink() async throws -> NewDeviceLink {
+        guard let env else { throw LinkError.interrupted }
+        var name = Platform.deviceName, kind = Platform.deviceKind
+        let items = env.items
+        #if DEBUG || DEMO_DATA
+        if profile == TestPeer.profile { (name, kind) = TestPeer.device }
+        #endif
+        return try await Task.detached { [name, kind] in try await NewDeviceLink(deviceName: name, kind: kind, store: items) }.value
+    }
+
+    /// The phone approved: puts the key, contacts and messages in place, the key wrapped by this
+    /// device's own Secure Enclave key.
+    func finish(_ link: NewDeviceLink, _ package: LinkPackage) async throws {
+        guard let env, identity == nil else { throw LinkError.interrupted }
+        try refuseIfOnThisDevice(package.identity.address)
+        do {
+            try env.setLinkedDevice(link.device)
+            identity = try package.install(as: link.device, identities: env.identities, contacts: env.contacts,
+                                           conversations: env.conversations, store: env.sync)
+        } catch {
+            // Nothing half-finished may stay: no other device could remove it.
+            try env.eraseFromDevice()
+            open()
+            throw error
+        }
+        if let backup = package.backup, let contents = try currentBackupContents() {
+            try env.ledger.record(contents, at: backup.date)
+            if !backup.isCurrent { try env.ledger.invalidate() }
+        }
+        await link.cancel()
+        wasUnlinked = false
+        try reloadContacts()
+        refreshBackupStatus()
+        try becomeReady()
+    }
+
+    /// Settings › Linked devices › Link a device: checks the scanned code and answers it.
+    /// Cancelling the task tells the new device to stop waiting.
+    func scan(linkCode text: String) async throws -> PhoneLink {
+        guard let env else { throw LinkError.interrupted }
+        let link = try await PhoneLink.start(scanned: text, store: env.items, used: env.sync).wait(every: .milliseconds(700), limit: 60)
+        if Task.isCancelled { await Task { await link.cancel() }.value; throw CancellationError() }
+        return link
+    }
+
+    /// Sends the key. Returns whether the new device has said that everything is in place; if it
+    /// hasn't after half a minute, it is in the list all the same and can be unlinked.
+    @discardableResult
+    func approve(_ link: PhoneLink, tries: Int = 40) async throws -> Bool {
+        guard let env, let identity else { throw LinkError.interrupted }
+        let name = Platform.deviceName, kind = Platform.deviceKind, places = await messenger?.places()
+        let backup: LinkPackage.Backup? = switch backupStatus {
+        case .none: nil
+        case .upToDate(let date): .init(date: date, isCurrent: true)
+        case .outOfDate(let date): .init(date: date, isCurrent: false)
+        }
+        defer { reloadDevices() }
+        try env.setLinkedDevice(env.sync.thisDevice())
+        try await Task.detached {
+            try await link.approve(confirmed: link.digits, identity: identity, contacts: env.contacts, conversations: env.conversations,
+                                   devices: env.sync, thisName: name, thisKind: kind,
+                                   places: places, backup: backup)
+        }.value
+        await receiveNow()
+        for _ in 0..<tries {
+            guard let engine else { return false }
+            if (try? await engine.hasStarted(link.device)) == true { return true }
+            try? await Task.sleep(for: .milliseconds(750))
+        }
+        return false
+    }
+
+    /// Asks the device to erase this profile. It does so when it next reaches iCloud.
+    func unlink(_ device: LinkedDevice) async throws {
+        guard let engine else { return }
+        try await Task.detached { try await engine.unlink(device.id) }.value
+        reloadDevices()
+    }
+
+    /// For a lost or stolen device: a new key that it never gets. Every other device is unlinked
+    /// and has to be linked again; contacts are told, and see a key change. It happens here at once,
+    /// even without a connection: iCloud, the other devices and the contacts hear of it when they can.
+    func unlinkAllAndChangeKey() async throws {
+        guard let env, let identity, let engine, let messenger else { return }
+        await finishMessaging()
+        guard self.env?.databaseURL == env.databaseURL, self.identity?.fingerprint == identity.fingerprint else { return }   // unlinked meanwhile
+        defer { makeMessenger(); startReceiving() }
+        // Everything to be sent is stored before the key changes, so a crash in between can't lose
+        // it; none of it is sent while the old key is still in use.
+        try env.sync.queueAnnouncements(messenger.keyChangeAudience(), signer: identity.fingerprint.hex)
+        try env.sync.add(engine.removalOfOthers())
+        // The backup holds the old key: from here on it never counts as up to date.
+        try env.ledger.invalidate()
+        try env.sync.beginKeyChange(from: identity.fingerprint.hex)
+        self.identity = try env.identities.rotateKey(of: identity)
+        try env.sync.reset()
+        try env.setLinkedDevice(nil)
+        refreshBackupStatus()
+    }
+
+    static func describe(linkError error: any Error) -> String {
+        if let error = error as? ProfileError { return error.localizedDescription }
+        return switch error as? LinkError {
+        case .notALinkCode: "That isn't a linking code. On the new device, choose “Link to my phone” and scan the code it shows."
+        case .unsupportedVersion: "This code was made by a different version. Update the app on both devices and try again."
+        case .expired: "This code has expired. Show a new code on the new device. If it happens again, check that both devices show the right time."
+        case .alreadyUsed: "This code has been used already. Each code works once: show a new one on the new device."
+        case .differentAccount: "The two devices use different Apple IDs. Linking works only between devices signed in to the same Apple ID. Sign in to the same one on both, then show a new code."
+        case .interrupted: "Linking was stopped, and nothing was sent. Start again with a new code."
+        case .noAnswer: "The new device didn't answer. Keep its code on the screen, check that both devices are online, then show a new code."
+        case .notSent: "The connection failed while your key was being sent, so linking was undone. If the new device did get it, it erases it when it's next online. Start again with a new code."
+        case .tooLarge: "Your contacts take up too much room to send to another device, so nothing was sent. Delete contacts you don't need, then start again with a new code."
+        case .damaged: "The code or the answer to it is damaged. Start again with a new code."
+        case nil:
+            (error as? TransportError) == .accountUnavailable
+                ? "Sign in to iCloud in Settings first, with the same Apple ID as your phone."
                 : "Couldn't reach iCloud: \(error.localizedDescription)"
         }
     }

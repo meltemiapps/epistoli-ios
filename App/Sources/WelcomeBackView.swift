@@ -110,7 +110,7 @@ struct RestoreForm: View {
             .accessibilityIdentifier("restore.confirmKeyChange")
             Button("Cancel", role: .cancel) { pending = nil }
         } message: {
-            Text("This backup holds a different key from the one on this device. Your contacts will see a key change and should scan your code in person again. Your contacts here are replaced by the backup's.")
+            Text("This backup holds a different key from the one on this device. Your contacts will see a key change and should scan your code in person again. Devices linked to the current key are no longer linked. Your contacts here are replaced by the backup's.")
         }
     }
 
@@ -185,7 +185,7 @@ struct EraseKeyView: View {
             Card(spacing: 10) {
                 Text("Type \(Self.confirmationWord) to confirm").font(.system(size: 16, weight: .semibold))
                 TextField("", text: $typed, prompt: Text(Self.confirmationWord).foregroundStyle(.white.opacity(0.5)))
-                    .font(.system(size: 16, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.characters)
+                    .font(.system(size: 16, design: .monospaced)).autocorrectionDisabled().typesCapitals()
                     .fieldStyle()
                     .accessibilityLabel("Type \(Self.confirmationWord) to confirm")
                     .accessibilityIdentifier("erase.field")

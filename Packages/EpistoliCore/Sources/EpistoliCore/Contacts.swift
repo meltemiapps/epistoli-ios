@@ -115,11 +115,18 @@ public enum KeyOfferOutcome: Equatable, Sendable {
 public enum KeyOfferError: Error, Equatable, Sendable {
     /// The code is our own.
     case ownCode
+    /// Larger than any real key, so it would only fill up linked devices' shared state.
+    case keyTooLarge
     /// Another contact (different address) already uses this key.
     case keyBelongsToAnotherContact(name: String)
 }
 
 public enum ContactRules {
+    /// Our own keys are under 1 KB; an ordinary RSA key with a few signatures is under 10.
+    public static let maxKeyBytes = 16 * 1024
+    /// Keys kept per contact, the current one included.
+    public static let maxKeys = 8
+
     /// Decides what an offered key does to the contact list. Pure: the caller persists the result.
     /// - Parameters:
     ///   - existing: the contact with the same address, if any.
@@ -136,6 +143,7 @@ public enum ContactRules {
         if let other = contactWithSameKey, other.address != offer.address {
             throw .keyBelongsToAnotherContact(name: other.displayName)
         }
+        guard offer.publicKey.count <= maxKeyBytes else { throw .keyTooLarge }
         let newKey = ContactKey(fingerprint: offer.fingerprint, publicKey: offer.publicKey, source: offer.source, firstSeen: now)
 
         guard var contact = existing else {
@@ -156,6 +164,7 @@ public enum ContactRules {
         // A different key for this person, for example a new phone. Keep the old one in the history.
         contact.keys[contact.keys.count - 1].replacedAt = now
         contact.keys.append(newKey)
+        contact.keys = Array(contact.keys.suffix(maxKeys))
         let warning = offer.source != .scannedInPerson
         contact.keyChangedAt = warning ? now : nil
         return (contact, .keyChanged(warning: warning))
