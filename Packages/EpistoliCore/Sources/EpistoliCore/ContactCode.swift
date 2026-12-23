@@ -114,7 +114,7 @@ public struct ContactCode: Equatable, Sendable {
         return out
     }
 
-    private struct Reader {
+    struct Reader {
         let bytes: [UInt8]
         var index = 0
         var isAtEnd: Bool { index == bytes.count }
@@ -180,7 +180,9 @@ public struct MailboxID: Hashable, Sendable, Codable, CustomStringConvertible {
 }
 
 /// Where a person's messages are delivered: `scheme:value`.
-/// v1 schemes: `loopback` (a shared folder, for development, section 4) and, from section 5, `icloud`.
+/// Schemes: `loopback` (a shared folder, for development), `icloud` (the iCloud user of the first
+/// profile) and, from 1.1.0, `icloud-profile` (a random number for every further profile, so that
+/// two profiles on one iCloud account have nothing in common; docs/PROFILES.md).
 public struct TransportAddress: RawRepresentable, Hashable, Sendable, Codable, CustomStringConvertible {
     public let rawValue: String
     public var scheme: Substring { rawValue.prefix { $0 != ":" } }
@@ -198,4 +200,15 @@ public struct TransportAddress: RawRepresentable, Hashable, Sendable, Codable, C
     public init?(scheme: String, value: String) {
         self.init(rawValue: scheme + ":" + value)
     }
+
+    public static let profileScheme = "icloud-profile"
+
+    /// A new random address for a further profile: 128 random bits, never derived from anything.
+    public static func newProfile() -> TransportAddress {
+        TransportAddress(scheme: profileScheme, value: MailboxID.random().hex)!
+    }
+
+    /// `icloud-profile:` and 32 lowercase hex digits. It names no iCloud user, so people are
+    /// invited to chats with it by a one-time link instead.
+    public var isProfile: Bool { scheme == Self.profileScheme && MailboxID(hex: String(value)) != nil }
 }

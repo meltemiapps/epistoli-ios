@@ -35,6 +35,12 @@ public struct IdentityStore: Sendable {
     /// so the pair survives together).
     public static let profileAccount = "identity-profile"
 
+    /// Keychain account holding earlier private keys, each wrapped like the current one. Only
+    /// `rotateKey` writes it (docs/LINKED_DEVICES.md, "Unlinking").
+    public static let previousKeysAccount = "identity-key.previous"
+    /// How many earlier keys are kept.
+    public static let maxPreviousKeys = 5
+
     /// The OpenPGP user ID of every identity key. The person's name is carried in the contact code
     /// and the profile instead, so the key reveals no name, renaming never needs a new key, and the
     /// QR code stays small (a Greek name would otherwise be stored twice, at 2 bytes per letter).
@@ -92,6 +98,29 @@ public struct IdentityStore: Sendable {
     public func replaceKey(of identity: Identity) throws -> Identity {
         try save(name: identity.displayName, address: identity.address, mailbox: identity.mailbox,
                  privateKey: SealedCrypto.generateIdentity(name: Self.keyUserID))
+    }
+
+    /// "Unlink and change my key": a new key for the same name, address and mailbox. The old one is
+    /// kept, to read messages from people who haven't got the new one yet, never to sign or to
+    /// check a signature. It is saved first, so no failure can lose a key.
+    public func rotateKey(of identity: Identity) throws -> Identity {
+        var previous = try wrappedPreviousKeys()
+        previous.append(try wrapper.wrap(identity.privateKey.data))
+        try store.set(try JSONEncoder().encode(Array(previous.suffix(Self.maxPreviousKeys))), for: Self.previousKeysAccount)
+        return try replaceKey(of: identity)
+    }
+
+    /// Earlier private keys, newest first.
+    public func previousKeys() throws -> [PGPPrivateKey] {
+        try wrappedPreviousKeys().reversed().map { PGPPrivateKey(data: try wrapper.unwrap($0)) }
+    }
+
+    /// Forgets earlier keys: after a restore or a link, they belong to another identity.
+    public func clearPreviousKeys() throws { try store.delete(Self.previousKeysAccount) }
+
+    private func wrappedPreviousKeys() throws -> [Data] {
+        guard let data = try store.data(for: Self.previousKeysAccount) else { return [] }
+        return try JSONDecoder().decode([Data].self, from: data)
     }
 
     /// Stores an identity from a key backup, wrapped by this device's Secure Enclave key. The

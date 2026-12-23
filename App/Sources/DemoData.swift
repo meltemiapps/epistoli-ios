@@ -1,7 +1,7 @@
 #if DEBUG || DEMO_DATA
 import CryptoKit
 import Foundation
-import UIKit
+import SwiftUI
 import EpistoliCore
 import KeyExchange
 import Messaging
@@ -129,17 +129,15 @@ enum DemoData {
                                       outgoing: line.from == nil, lamport: UInt64(index + 1), sentAt: sentAt,
                                       pgp: true, content: content)
             try env.conversations.insert(message, attachment: attachment, now: sentAt)
+            // Everything has been read, except the newest message in the family group.
+            if title == nil || index < lines.count - 1 { try env.conversations.markRead(id) }
         }
     }
 
     /// A drawn harbour scene (no real photo, so no location or camera data).
     static func harbourPhoto() -> Data {
         let size = CGSize(width: 1600, height: 1200)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
-            let cg = context.cgContext
+        let image = Bitmap.image(width: Int(size.width), height: Int(size.height)) { cg in
             let space = CGColorSpaceCreateDeviceRGB()
             func gradient(_ top: UIColor, _ bottom: UIColor, from y0: CGFloat, to y1: CGFloat) {
                 let g = CGGradient(colorsSpace: space, colors: [top.cgColor, bottom.cgColor] as CFArray, locations: [0, 1])!
@@ -152,35 +150,34 @@ enum DemoData {
             gradient(UIColor(red: 0.42, green: 0.71, blue: 0.93, alpha: 1), UIColor(red: 0.86, green: 0.93, blue: 0.98, alpha: 1), from: 0, to: 700)
             gradient(UIColor(red: 0.12, green: 0.53, blue: 0.80, alpha: 1), UIColor(red: 0.04, green: 0.18, blue: 0.31, alpha: 1), from: 700, to: 1200)
             // Sun.
-            UIColor(red: 1, green: 0.96, blue: 0.82, alpha: 1).setFill()
+            cg.setFillColor(UIColor(red: 1, green: 0.96, blue: 0.82, alpha: 1).cgColor)
             cg.fillEllipse(in: CGRect(x: 1220, y: 120, width: 150, height: 150))
             // Islet with the marble gate.
-            UIColor(red: 0.78, green: 0.70, blue: 0.56, alpha: 1).setFill()
+            cg.setFillColor(UIColor(red: 0.78, green: 0.70, blue: 0.56, alpha: 1).cgColor)
             cg.fillEllipse(in: CGRect(x: 80, y: 610, width: 560, height: 180))
-            UIColor(red: 0.97, green: 0.96, blue: 0.92, alpha: 1).setFill()
+            cg.setFillColor(UIColor(red: 0.97, green: 0.96, blue: 0.92, alpha: 1).cgColor)
             cg.fill(CGRect(x: 250, y: 420, width: 46, height: 250))
             cg.fill(CGRect(x: 424, y: 420, width: 46, height: 250))
             cg.fill(CGRect(x: 230, y: 392, width: 260, height: 46))
             // Hill with white houses and blue doors.
-            UIColor(red: 0.70, green: 0.62, blue: 0.48, alpha: 1).setFill()
+            cg.setFillColor(UIColor(red: 0.70, green: 0.62, blue: 0.48, alpha: 1).cgColor)
             cg.fillEllipse(in: CGRect(x: 820, y: 470, width: 980, height: 520))
             for (x, y, w, h) in [(930, 560, 120, 110), (1070, 520, 140, 150), (1230, 560, 110, 110), (1360, 600, 150, 100),
                                  (1000, 650, 130, 80), (1170, 640, 160, 90), (1520, 640, 120, 80)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
-                UIColor.white.setFill()
+                cg.setFillColor(UIColor.white.cgColor)
                 cg.fill(CGRect(x: x, y: y, width: w, height: h))
-                UIColor(red: 0.12, green: 0.45, blue: 0.85, alpha: 1).setFill()
+                cg.setFillColor(UIColor(red: 0.12, green: 0.45, blue: 0.85, alpha: 1).cgColor)
                 cg.fill(CGRect(x: x + w / 2 - 12, y: y + h - 42, width: 24, height: 42))
             }
             // A small boat.
-            UIColor.white.setFill()
-            let hull = UIBezierPath()
-            hull.move(to: CGPoint(x: 700, y: 900)); hull.addLine(to: CGPoint(x: 900, y: 900))
-            hull.addLine(to: CGPoint(x: 860, y: 950)); hull.addLine(to: CGPoint(x: 740, y: 950)); hull.close()
-            hull.fill()
-            UIColor(red: 0.85, green: 0.30, blue: 0.20, alpha: 1).setFill()
+            cg.setFillColor(UIColor.white.cgColor)
+            cg.addLines(between: [CGPoint(x: 700, y: 900), CGPoint(x: 900, y: 900), CGPoint(x: 860, y: 950), CGPoint(x: 740, y: 950)])
+            cg.closePath()
+            cg.fillPath()
+            cg.setFillColor(UIColor(red: 0.85, green: 0.30, blue: 0.20, alpha: 1).cgColor)
             cg.fill(CGRect(x: 740, y: 885, width: 120, height: 15))
         }
-        return image.jpegData(compressionQuality: 0.85) ?? Data()
+        return image.flatMap { Bitmap.jpeg($0, quality: 0.85) } ?? Data()
     }
 }
 #endif

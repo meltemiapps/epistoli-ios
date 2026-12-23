@@ -1,6 +1,8 @@
 import SwiftUI
 import Testing
+#if os(iOS)
 import UIKit
+#endif
 @testable import Epistoli
 
 /// WCAG contrast for the solid colours the theme puts text on. Text on glass is measured from

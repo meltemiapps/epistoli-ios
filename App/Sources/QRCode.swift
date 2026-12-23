@@ -2,7 +2,11 @@
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 
 /// Draws text as a QR code. CoreImage picks alphanumeric mode for our Base45 text.
 struct QRCodeImage: View {
@@ -43,31 +47,21 @@ struct QRCodeImage: View {
 }
 
 /// Camera QR scanner (AVFoundation). Calls `onCode` once with the first QR code's text.
-struct QRScannerView: UIViewControllerRepresentable {
+struct QRScannerView {
     let onCode: (String) -> Void
-
     static var isCameraAvailable: Bool { AVCaptureDevice.default(for: .video) != nil }
-
-    func makeUIViewController(context: Context) -> ScannerViewController {
-        let controller = ScannerViewController()
-        controller.onCode = onCode
-        return controller
-    }
-
-    func updateUIViewController(_ controller: ScannerViewController, context: Context) {
-        controller.onCode = onCode
-    }
 }
 
-final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+/// The camera session: one QR code each time it is started.
+@MainActor
+final class QRScanner: NSObject, AVCaptureMetadataOutputObjectsDelegate {
     var onCode: ((String) -> Void)?
     private nonisolated(unsafe) let session = AVCaptureSession()
-    private var previewLayer: AVCaptureVideoPreviewLayer?
+    private(set) var previewLayer: AVCaptureVideoPreviewLayer?
     private var delivered = false
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .black
+    override init() {
+        super.init()
         guard let device = AVCaptureDevice.default(for: .video),
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else { return }
@@ -76,27 +70,20 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
         guard session.canAddOutput(output) else { return }
         session.addOutput(output)
         output.setMetadataObjectsDelegate(self, queue: .main)
+        guard output.availableMetadataObjectTypes.contains(.qr) else { return }
         output.metadataObjectTypes = [.qr]
         let layer = AVCaptureVideoPreviewLayer(session: session)
         layer.videoGravity = .resizeAspectFill
-        view.layer.addSublayer(layer)
         previewLayer = layer
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        previewLayer?.frame = view.bounds
-    }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
+    func start() {
         delivered = false
         let session = self.session
         DispatchQueue.global(qos: .userInitiated).async { session.startRunning() }
     }
 
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
+    func stop() {
         let session = self.session
         DispatchQueue.global(qos: .userInitiated).async { session.stopRunning() }
     }
@@ -109,8 +96,68 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
         MainActor.assumeIsolated {
             guard !delivered else { return }
             delivered = true
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            Platform.confirmScan()
             onCode?(text)
         }
     }
 }
+
+#if os(macOS)
+extension QRScannerView: NSViewRepresentable {
+    func makeCoordinator() -> QRScanner { QRScanner() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.wantsLayer = true
+        view.layer?.backgroundColor = .black
+        if let layer = context.coordinator.previewLayer {
+            layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+            layer.frame = view.bounds
+            view.layer?.addSublayer(layer)
+        }
+        context.coordinator.onCode = onCode
+        context.coordinator.start()
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) { context.coordinator.onCode = onCode }
+    static func dismantleNSView(_ view: NSView, coordinator: QRScanner) { coordinator.stop() }
+}
+#else
+extension QRScannerView: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> ScannerViewController {
+        let controller = ScannerViewController()
+        controller.scanner.onCode = onCode
+        return controller
+    }
+
+    func updateUIViewController(_ controller: ScannerViewController, context: Context) {
+        controller.scanner.onCode = onCode
+    }
+}
+
+final class ScannerViewController: UIViewController {
+    let scanner = QRScanner()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        if let layer = scanner.previewLayer { view.layer.addSublayer(layer) }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        scanner.previewLayer?.frame = view.bounds
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        scanner.start()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        scanner.stop()
+    }
+}
+#endif

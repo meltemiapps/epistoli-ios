@@ -1,4 +1,4 @@
-# App Store listing: Epistoli 1.0.0
+# App Store listing: Epistoli 1.1.0
 
 British English. Character counts are checked by `scripts/listing_check.py`. App Store Connect counts characters, not bytes, and Greek letters count as one each.
 
@@ -13,7 +13,7 @@ The home-screen name stays **Επιστολή** (`CFBundleDisplayName`). The App
 
 ## Promotional text (170)
 
-Add your family in person with a QR code, then chat, share photos and back up your key with six words. End-to-end encrypted. No accounts, no ads, no tracking.
+Now on Mac too. Link your iPhone, iPad and Mac with a QR code, and keep family and work apart with profiles. End-to-end encrypted. No accounts, no ads.
 
 ## Description (4,000)
 
@@ -23,7 +23,7 @@ There's nothing to sign up for: no account, phone number or email address. You a
 
 PRIVATE BY DESIGN
 • Messages, photos and files are encrypted end to end with OpenPGP before they leave your device.
-• Your key is made on your iPhone or iPad and protected by the Secure Enclave.
+• Your key is made on your own device and protected by its Secure Enclave.
 • Chats are delivered through Apple's iCloud. We don't run servers, and we can't read your messages.
 • No accounts, analytics, advertising or tracking. We collect no data.
 
@@ -33,6 +33,16 @@ MADE FOR FAMILIES
 • Each contact shows whether you've checked their key in person.
 • If someone's key changes, Epistoli warns you before you write to them.
 • Greek and English work side by side, in names and messages alike.
+
+ON ALL YOUR DEVICES
+• Use the same chats on iPhone, iPad and Mac. The new device shows a QR code, your phone scans it, and you compare six digits.
+• Messages, read marks, contacts and blocks stay in step through your own iCloud.
+• Unlink a device at any time. If one is lost, change your key so that it can't read new messages.
+
+SEPARATE PROFILES
+• Keep family, work or a club apart: each profile has its own key, name, contacts, chats, backup and look.
+• Alerts say which profile they're for.
+• All profiles use your device's Apple ID, so Apple can see they belong to one account.
 
 KEEP YOUR KEY SAFE
 • Back up your key and contacts with six words that you write down.
@@ -44,9 +54,23 @@ IN YOUR CONTROL
 • Report a problem from any chat or contact. A pre-filled email opens in your own mail app, and you see everything before you send it.
 • Erase your key from the device whenever you like, and delete your data in iCloud settings.
 
-Epistoli needs iOS 26 or later and an iCloud account. Everyone you chat with needs Epistoli on their own iPhone or iPad.
+Epistoli needs iOS 26, iPadOS 26 or macOS 26 or later and an iCloud account. Linked devices must use the same Apple ID. Everyone you chat with needs Epistoli on their own iPhone, iPad or Mac.
 
 Privacy policy: https://meltemiapps.github.io/epistoli-ios/privacy.html
+
+## What's New (4,000)
+
+```
+Epistoli is now on the Mac, and on all your devices at once.
+
+• Mac app: your chats in a window, with keyboard shortcuts and drag and drop for photos and files.
+• Linked devices: scan a QR code to use the same key, contacts and chats on your iPhone, iPad and Mac.
+• Lost a device? Unlink everything and change your key in one step.
+• Profiles: keep separate identities, each with its own key, contacts, chats, backup and look.
+• Unread marks in the chats list.
+
+Your key, contacts and chats stay as they are when you update. To link devices or write to an added profile, everyone involved needs version 1.1.
+```
 
 ## Keywords (100)
 
@@ -67,6 +91,7 @@ Comma-separated with no spaces. Words already in the name or subtitle (family, m
 | Privacy Policy URL | https://meltemiapps.github.io/epistoli-ios/privacy.html |
 | Marketing URL | https://meltemiapps.github.io/epistoli-ios/ |
 | Copyright | 2026 Meltemi Apps |
+| Platforms | iOS (iPhone, iPad) and macOS, one app record and one bundle ID |
 | Contact email (App Review) | support@meltemiapps.co.uk |
 
 ## Age rating answers
@@ -103,6 +128,7 @@ These are the answers for App Store Connect › App Information › Age Rating. 
 **Data Not Collected.**
 
 - The developer collects nothing. There's no analytics, crash reporting, advertising or tracking code, and no developer server.
+- Linking devices and keeping them in step uses the user's own private iCloud database, encrypted with keys only their devices hold.
 - Messages, photos and the encrypted key backup are kept in the users' own iCloud through Apple's CloudKit. The developer can't access them, and messages are OpenPGP-encrypted end to end by default.
 - Reports go by the user's own email app, sent by the user, to support@meltemiapps.co.uk. They aren't collected through the app.
 
@@ -121,18 +147,19 @@ Every country and region **except France and China mainland**.
 
 ## Screenshots
 
-**Final set**, captured on 2 Dec 2026 from main with build 1.0.0 (5); the iPad `04-settings-backup`, the only shot that shows the version, was recaptured from build 1.0.0 (6). All were made with the fictional demo data (Debug builds only, `-demo.data YES`) by `scripts/store_screenshots.sh`. Upload these.
+Captured from version 1.1.0 with the fictional demo data (test builds only, `-demo.data YES`): iPhone and iPad by `scripts/store_screenshots.sh`, Mac by `scripts/mac_screenshots.sh`. Upload these.
 
-| Display | Size (portrait) | Simulator | Folder |
+| Display | Size | Made on | Folder |
 |---|---|---|---|
-| iPhone with Dynamic Island (medium display) | **1206 × 2622** (required) | iPhone 17 Pro | `docs/store/screenshots/iphone/` |
-| iPad 13-inch | 2064 × 2752 | iPad Pro 13-inch (M5) | `docs/store/screenshots/ipad/` |
+| iPhone with Dynamic Island (medium display) | **1206 × 2622** (required) | iPhone 17 Pro simulator | `docs/store/screenshots/iphone/` |
+| iPad 13-inch | 2064 × 2752 | iPad Pro 13-inch (M5) simulator | `docs/store/screenshots/ipad/` |
+| Mac | 1440 × 900 | the Mac app | `docs/store/screenshots/mac/` |
 
-The five screens, in order:
-1. Chats list (`01-chats`). On iPad, the family group is open beside the list.
+The screens, in order:
+1. Chats list (`01-chats`). On iPad and Mac, the family group is open beside the list.
 2. A conversation with a photo (`02-conversation`).
 3. Add contact: My code, the QR code (`03-my-code`).
 4. Settings with the backup up to date (`04-settings-backup`).
-5. Welcome back, restoring after a reinstall (`05-welcome-back`).
-
-The status bar reads 09:41, and the demo data's message and backup times are set around 09:41 on the day of capture so they agree with it.
+5. iPhone and iPad: Welcome back, restoring after a reinstall (`05-welcome-back`). Mac: Link to my phone (`05-link`).
+6. Linked devices (`06-linked-devices`).
+7. Profiles (`07-profiles`).

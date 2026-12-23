@@ -12,12 +12,15 @@ public struct InboxItem: Sendable, Equatable {
     /// Where the item came from, opaque to the messenger. Blobs a message names are fetched from
     /// the same place (CloudKit: the conversation's record zone).
     public let route: String?
+    /// When it was sent, by the server's clock, never by the sender's.
+    public let sent: Date?
 
-    public init(id: UUID, kind: Kind = .envelope, data: Data, route: String? = nil) {
+    public init(id: UUID, kind: Kind = .envelope, data: Data, route: String? = nil, sent: Date? = nil) {
         self.id = id
         self.kind = kind
         self.data = data
         self.route = route
+        self.sent = sent
     }
 }
 
@@ -46,7 +49,19 @@ public protocol Transport: Sendable {
     func retryRejected() async throws
     /// Joins a conversation someone shared with us. Called only after the invitation was decrypted
     /// and its signature verified as coming from a contact.
-    func join(_ invitation: Invitation) async throws
+    /// `mayWrite`: also send our own messages there from now on, if the chat has no place yet.
+    /// False for an invitation signed with a key the contact has replaced: it lets us read, but
+    /// where we write waits for a message that is checked (`confirm`).
+    func join(_ invitation: Invitation, mayWrite: Bool) async throws
+    /// `item` was a genuine message of this conversation, so the place it came from belongs to it.
+    func confirm(_ item: InboxItem, in conversation: ConversationID, with other: TransportAddress?) async throws
+    /// Where each chat's messages are, for a device that is being linked. Opaque.
+    func places() async -> Data?
+}
+
+extension Transport {
+    public func confirm(_ item: InboxItem, in conversation: ConversationID, with other: TransportAddress?) async throws {}
+    public func places() async -> Data? { nil }
 }
 
 public enum TransportError: Error, Equatable, Sendable {
@@ -67,10 +82,27 @@ public struct LoopbackTransport: Transport {
     public let layout: LoopbackLayout
     /// Whose mailbox `inbox()` reads.
     public let owner: TransportAddress
+    /// This device's own state, when several linked devices read the same mailbox. As on CloudKit,
+    /// messages then stay in the shared place, every device keeps its own list of what it has
+    /// processed, and what we send reaches our other devices too. `nil`: one phone, one mailbox.
+    public let device: URL?
 
-    public init(root: URL, owner: TransportAddress) {
+    public init(root: URL, owner: TransportAddress, device: URL? = nil) {
         layout = LoopbackLayout(root: root)
         self.owner = owner
+        self.device = device
+    }
+
+    private var seenFolder: URL? { device?.appendingPathComponent("seen", isDirectory: true) }
+
+    private func hasSeen(_ name: String) -> Bool {
+        seenFolder.map { files.fileExists(atPath: $0.appendingPathComponent(name).path) } ?? false
+    }
+
+    private func markSeen(_ id: UUID) throws {
+        guard let seenFolder else { return }
+        try files.createDirectory(at: seenFolder, withIntermediateDirectories: true)
+        try Data().write(to: seenFolder.appendingPathComponent(id.uuidString.lowercased() + ".json"))
     }
 
     private var files: FileManager { .default }
@@ -86,6 +118,9 @@ public struct LoopbackTransport: Transport {
     public func deliver(_ envelope: Data, id: UUID, conversation: ConversationID, to recipients: [TransportAddress]) async throws {
         for recipient in recipients {
             try deliver(envelope, id: id, to: recipient)
+        }
+        if device != nil {
+            try deliver(envelope, id: id, to: owner)
         }
     }
 
@@ -111,25 +146,37 @@ public struct LoopbackTransport: Transport {
 
     public func inbox() async throws -> [InboxItem] {
         guard let mailbox = layout.mailbox(for: owner) else { throw TransportError.unsupportedAddress(owner.rawValue) }
-        return try Spool.read(mailbox)
+        guard let device else { return try Spool.read(mailbox) }
+        return try Spool.read(mailbox, skipping: hasSeen) + Spool.read(device)   // plus items put back for another try
     }
 
     public func remove(_ item: InboxItem) async throws {
+        if let device {
+            try markSeen(item.id)
+            try? files.removeItem(at: Spool.file(item.id, in: device))
+            return
+        }
         guard let file = layout.envelopeFile(item.id, for: owner) else { throw TransportError.unsupportedAddress(owner.rawValue) }
         try? files.removeItem(at: file)
     }
 
     public func reject(_ item: InboxItem) async throws {
         guard let mailbox = layout.mailbox(for: owner) else { throw TransportError.unsupportedAddress(owner.rawValue) }
+        if let device {
+            try Spool.writeAtomically(item.data, to: Spool.file(item.id, in: device), temporary: layout.temporary)
+            try Spool.reject(item.id, in: device)
+            try markSeen(item.id)
+            return
+        }
         try Spool.reject(item.id, in: mailbox)
     }
 
     public func retryRejected() async throws {
-        guard let mailbox = layout.mailbox(for: owner) else { return }
+        guard let mailbox = device ?? layout.mailbox(for: owner) else { return }
         try Spool.retryRejected(in: mailbox)
     }
 
-    public func join(_ invitation: Invitation) async throws {}
+    public func join(_ invitation: Invitation, mayWrite: Bool) async throws {}
 
     private func writeAtomically(_ data: Data, to url: URL) throws {
         try Spool.writeAtomically(data, to: url, temporary: layout.temporary)
@@ -140,16 +187,16 @@ public struct LoopbackTransport: Transport {
 /// CloudKit's local copy of fetched items that haven't been processed yet.
 enum Spool {
     static func read(_ folder: URL, kind: InboxItem.Kind = .envelope, route: String? = nil,
-                     maxBytes: Int = Envelope.maxBytes) throws -> [InboxItem] {
+                     maxBytes: Int = Envelope.maxBytes, skipping: (String) -> Bool = { _ in false }) throws -> [InboxItem] {
         let files = FileManager.default
         guard files.fileExists(atPath: folder.path) else { return [] }
         let urls = try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey, .fileSizeKey])
         return try urls.compactMap { url -> (Date, String, InboxItem)? in
-            guard let id = LoopbackLayout.envelopeID(fromFileName: url.lastPathComponent) else { return nil }
+            guard let id = LoopbackLayout.envelopeID(fromFileName: url.lastPathComponent), !skipping(url.lastPathComponent) else { return nil }
             let values = try url.resourceValues(forKeys: [.creationDateKey, .fileSizeKey])
             // Too large to be an envelope: leave it for `Envelope.decode` to refuse without reading it all.
             let data = (values.fileSize ?? 0) > maxBytes ? Data(count: Envelope.maxBytes + 1) : try Data(contentsOf: url)
-            return (values.creationDate ?? .distantPast, url.lastPathComponent, InboxItem(id: id, kind: kind, data: data, route: route))
+            return (values.creationDate ?? .distantPast, url.lastPathComponent, InboxItem(id: id, kind: kind, data: data, route: route, sent: values.creationDate))
         }
         .sorted { ($0.0, $0.1) < ($1.0, $1.1) }
         .map(\.2)

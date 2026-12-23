@@ -8,7 +8,11 @@ struct OnboardingView: View {
     @State private var name = ""
     @State private var working = false
     @State private var error: String?
+    @State private var linking = false
+    @State private var lookingForBackup = false
+    @State private var backupNote: String?
     @FocusState private var nameFocused: Bool
+    @Environment(ProfileManager.self) private var profiles
 
     var body: some View {
         ScrollView {
@@ -20,14 +24,30 @@ struct OnboardingView: View {
                 }
                 .padding(.bottom, 6)
 
-                if model.foundBackup != nil {
+                if model.wasUnlinked {
+                    Note(systemImage: "iphone.slash", text: "Another of your devices unlinked this one. Your key, contacts and chats were erased from this \(Platform.deviceWord).")
+                        .accessibilityIdentifier("onboarding.unlinked")
+                }
+
+                if !model.profile.isFirst {
+                    Card(spacing: 8) {
+                        Text("New profile").font(.system(size: 17, weight: .semibold)).accessibilityIdentifier("onboarding.newProfile")
+                        Text("A separate identity with its own key, name, contacts and chats.").font(.system(size: 14)).opacity(0.95)
+                    }
+                    SharedAppleIDNotice()
+                }
+
+                if linking {
+                    LinkToPhoneView { linking = false }
+                } else if model.foundBackup != nil {
                     RestoreBackupCard()
+                    linkButton
                 } else {
                     Card {
                         Text("What should your family see?").font(.system(size: 16, weight: .semibold))
                         TextField("", text: $name, prompt: Text("Your name").foregroundStyle(.white.opacity(0.7)))
                             .font(.system(size: 16))
-                            .textContentType(.name)
+                            .suggestsOwnName()
                             .submitLabel(.done)
                             .focused($nameFocused)
                             .onSubmit(create)
@@ -47,6 +67,38 @@ struct OnboardingView: View {
                     .buttonStyle(AccentButtonStyle())
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || working)
                     .accessibilityIdentifier("onboarding.create")
+
+                    Text("Already using \(Brand.displayName)?").font(.system(size: 13, weight: .semibold)).opacity(0.9)
+                        .padding(.horizontal, 6).padding(.top, 4)
+                    linkButton
+                    Button {
+                        lookingForBackup = true
+                        backupNote = nil
+                        Task {
+                            await model.lookForBackup()
+                            lookingForBackup = false
+                            if model.foundBackup == nil { backupNote = "No backup was found in this iCloud account." }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if lookingForBackup { ProgressView().tint(.white) }
+                            Text("Restore from backup")
+                        }
+                    }
+                    .buttonStyle(SoftButtonStyle())
+                    .disabled(lookingForBackup || working)
+                    .accessibilityIdentifier("onboarding.restore")
+                    if let backupNote {
+                        Text(backupNote).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 6)
+                            .accessibilityIdentifier("onboarding.noBackup")
+                    }
+                }
+
+                if !model.profile.isFirst, !linking {
+                    Button("Cancel") { profiles.cancelNew(model.profile) }
+                        .buttonStyle(SoftButtonStyle())
+                        .disabled(working)
+                        .accessibilityIdentifier("onboarding.cancel")
                 }
 
                 // Below both choices: creating a key and restoring a found backup.
@@ -73,6 +125,13 @@ struct OnboardingView: View {
         .scrollDismissesKeyboard(.interactively)
         .appScreen()
         .task { await model.lookForBackup() }
+    }
+
+    private var linkButton: some View {
+        Button("Link to my phone") { linking = true }
+            .buttonStyle(SoftButtonStyle())
+            .disabled(working)
+            .accessibilityIdentifier("onboarding.link")
     }
 
     private func create() {

@@ -1,4 +1,5 @@
 import Foundation
+import KeyExchange
 @testable import Messaging
 
 /// A clock tests can move forward, shared by the mock iCloud and the phones.
@@ -7,6 +8,7 @@ final class TestClock: @unchecked Sendable {
     private var date = Date(timeIntervalSince1970: 1_800_000_000)
     var now: Date { lock.withLock { date } }
     func advance(days: Double) { lock.withLock { date += days * 24 * 60 * 60 } }
+    func advance(_ seconds: TimeInterval) { lock.withLock { date += seconds } }
 }
 
 /// An in-memory iCloud with several users, enforcing the rules the transport relies on:
@@ -27,7 +29,14 @@ actor MockCloud {
         var accepted: Set<String> = []
         var records: [String: CloudRecord] = [:]
         var url: URL?
+        /// One-time links: unused until the first person opens one.
+        var oneTime: [URL: String?] = [:]
     }
+
+    /// The default zone of each user's private database.
+    private(set) var privateItems: [String: [String: Data]] = [:]
+    /// What each user downloaded, to check that a profile leaves the others' zones alone.
+    private(set) var downloads: [String: Set<String>] = [:]
 
     private(set) var zones: [String: [String: Zone]] = [:]          // owner → name → zone
     private var publicStore: [PublicRecord] = []
@@ -36,23 +45,34 @@ actor MockCloud {
     private(set) var subscriptions: [String: String] = [:]           // user → alert body
     private var seq = 0
     let clock: TestClock
+    /// Hands changes over newest first: CloudKit promises no order.
+    private var shuffles = false
+    /// Private items larger than CloudKit takes are refused, and every save fails while offline.
+    private(set) var isOffline = false
+    func shuffle() { shuffles = true }
+    func setOffline(_ on: Bool) { isOffline = on }
+    /// Fetching single records (attached files) fails, as on a bad connection.
+    private var recordsFail = false
+    func setRecordsFail(_ on: Bool) { recordsFail = on }
     static let queryable: [String: Set<String>] = ["Invite": ["recipient"]]
 
     init(clock: TestClock = TestClock()) { self.clock = clock }
 
-    enum Failure: Error, Equatable { case notPermitted, noSuchZone, noSuchShare, notQueryable }
+    enum Failure: Error, Equatable { case notPermitted, noSuchZone, noSuchShare, notQueryable, offline }
 
     func createZone(_ name: String, owner: String) {
         if zones[owner]?[name] == nil { zones[owner, default: [:]][name] = Zone() }
     }
 
-    func share(_ name: String, owner: String, with users: [String]) throws -> URL {
+    func share(_ name: String, owner: String, with users: [String], links: Int) throws -> (url: URL, oneTime: [URL]) {
         guard var zone = zones[owner]?[name] else { throw Failure.noSuchZone }
         zone.participants.formUnion(users)
         let url = zone.url ?? URL(string: "https://www.icloud.com/share/\(UUID().uuidString.lowercased())")!
         zone.url = url
+        let oneTime = (0..<links).map { _ in URL(string: "https://www.icloud.com/share/once-\(UUID().uuidString.lowercased())")! }
+        for link in oneTime { zone.oneTime.updateValue(nil, forKey: link) }
         zones[owner]?[name] = zone
-        return url
+        return (url, oneTime)
     }
 
     private func owner(of zone: ZoneRef, user: String) -> String { zone.owner ?? user }
@@ -66,22 +86,28 @@ actor MockCloud {
 
     func save(_ record: CloudRecord, in zone: ZoneRef, user: String) throws {
         let (owner, _) = try check(zone, user: user)
+        var record = record
+        record.modified = clock.now
         zones[owner]?[zone.name]?.records[record.name] = record
         seq += 1
         log.append((seq, owner, zone.name, record.name))
     }
 
     func record(_ name: String, in zone: ZoneRef, user: String) throws -> CloudRecord? {
-        try check(zone, user: user).zone.records[name]
+        if recordsFail { throw URLError(.networkConnectionLost) }
+        return try check(zone, user: user).zone.records[name]
     }
 
-    func changes(user: String, since: Int) -> ([(ZoneRef, CloudRecord)], Int) {
+    func changes(user: String, since: Int, wanted: @Sendable (ZoneRef) -> Bool) -> ([(ZoneRef, CloudRecord)], Int) {
         let visible = log.filter { $0.seq > since }.compactMap { entry -> (ZoneRef, CloudRecord)? in
             guard let zone = zones[entry.owner]?[entry.zone], entry.owner == user || zone.accepted.contains(user),
                   let record = zone.records[entry.record] else { return nil }
-            return (ZoneRef(name: entry.zone, owner: entry.owner == user ? nil : entry.owner), record)
+            let ref = ZoneRef(name: entry.zone, owner: entry.owner == user ? nil : entry.owner)
+            guard wanted(ref) else { return nil }
+            downloads[user, default: []].insert(entry.zone)
+            return (ref, record)
         }
-        return (visible, seq)
+        return (shuffles ? visible.reversed() : visible, seq)
     }
 
     /// `user == nil` is World: someone not signed in to iCloud.
@@ -120,8 +146,14 @@ actor MockCloud {
 
     func accept(_ url: URL, user: String) throws -> ZoneRef {
         for (owner, ownerZones) in zones {
-            for (name, zone) in ownerZones where zone.url == url {
-                guard zone.participants.contains(user) else { throw Failure.notPermitted }
+            for (name, zone) in ownerZones where zone.url == url || zone.oneTime.keys.contains(url) {
+                if let holder = zone.oneTime[url] {
+                    guard holder == nil || holder == user else { throw Failure.notPermitted }   // used by someone else
+                    zones[owner]?[name]?.oneTime[url] = .some(user)
+                    zones[owner]?[name]?.participants.insert(user)
+                } else {
+                    guard zone.participants.contains(user) else { throw Failure.notPermitted }
+                }
                 zones[owner]?[name]?.accepted.insert(user)
                 // Accepting makes the zone's existing records visible to the next fetch.
                 for record in zone.records.keys {
@@ -134,6 +166,9 @@ actor MockCloud {
         throw Failure.noSuchShare
     }
 
+    func item(_ name: String, user: String) -> Data? { privateItems[user]?[name] }
+    func setItem(_ data: Data?, name: String, user: String) { privateItems[user, default: [:]][name] = data }
+
     func subscribe(user: String, alertBody: String) { subscriptions[user] = alertBody }
 
     /// Every byte stored anywhere, for checking what Apple could see.
@@ -142,7 +177,7 @@ actor MockCloud {
             Array(r.bytes.values) + Array(r.assets.values) + r.strings.values.map { Data($0.utf8) }
         }
         let publicData = publicRecords.flatMap { r in Array(r.bytes.values) + r.strings.values.map { Data($0.utf8) } }
-        return zoneData + publicData
+        return zoneData + publicData + privateItems.values.flatMap(\.values)
     }
 }
 
@@ -153,13 +188,15 @@ struct MockCloudDatabase: CloudDatabase {
 
     func currentUser() async throws -> String { user }
     func createZone(_ name: String) async throws { await cloud.createZone(name, owner: user) }
-    func share(zone name: String, with users: [String]) async throws -> URL { try await cloud.share(name, owner: user, with: users) }
+    func share(zone name: String, with users: [String], links: Int) async throws -> (url: URL, oneTime: [URL]) {
+        try await cloud.share(name, owner: user, with: users, links: links)
+    }
     func save(_ record: CloudRecord, in zone: ZoneRef) async throws { try await cloud.save(record, in: zone, user: user) }
     func record(named name: String, in zone: ZoneRef) async throws -> CloudRecord? { try await cloud.record(name, in: zone, user: user) }
 
-    func changes(since state: Data?) async throws -> CloudChanges {
+    func changes(since state: Data?, wanted: @Sendable (ZoneRef) -> Bool) async throws -> CloudChanges {
         let since = state.flatMap { Int(String(decoding: $0, as: UTF8.self)) } ?? 0
-        let (records, next) = await cloud.changes(user: user, since: since)
+        let (records, next) = await cloud.changes(user: user, since: since, wanted: wanted)
         return CloudChanges(records: records.map { (zone: $0.0, record: $0.1) }, state: Data(String(next).utf8))
     }
 
@@ -173,4 +210,19 @@ struct MockCloudDatabase: CloudDatabase {
     }
     func acceptShare(_ url: URL) async throws -> ZoneRef { try await cloud.accept(url, user: user) }
     func subscribe(alertBody: String) async throws { await cloud.subscribe(user: user, alertBody: alertBody) }
+}
+
+/// One user's private items in `MockCloud` (the default zone of their private database).
+struct MockPrivateStore: PrivateStore {
+    let cloud: MockCloud
+    let user: String
+
+    func accountID() async throws -> String { user }
+    func get(_ name: String) async throws -> Data? { await cloud.item(name, user: user) }
+    func put(_ data: Data, name: String) async throws {
+        guard await !cloud.isOffline else { throw MockCloud.Failure.offline }
+        guard data.count <= PrivateStoreLimits.maxBytes else { throw PrivateStoreError.tooLarge }
+        await cloud.setItem(data, name: name, user: user)
+    }
+    func delete(_ name: String) async throws { await cloud.setItem(nil, name: name, user: user) }
 }

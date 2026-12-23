@@ -27,3 +27,14 @@ Things that cannot be proven in the simulator or CI. Each item names the evidenc
 - [ ] **Two-device CloudKit exchange (section 5).** Follow the device test plan in `docs/CLOUDKIT.md`: the iPhone as chat owner and the iPad as participant, on two different Apple IDs.
 - [ ] Notification permission is asked when a chat is first opened, not at launch. Alerts say only "New message" (section 5).
 - [ ] **Reinstall, Welcome back, restore and erase (key backup).** Follow `docs/CLOUDKIT.md` › "Device test plan", steps 18–23: delete and reinstall shows Welcome back with the same fingerprint (not the chats list); Settings › Backup › Restore from backup… and Erase key from this device… behave as described there. From 1.0.0 (4) the same steps check passphrase normalisation: a build 3 backup still opens, the six words restore when typed with capitals, extra spaces or hyphens, the keyboard substitutes nothing, and Check your words runs before a new passphrase is uploaded. `UITests/EraseRestoreDemo.swift` covers the same flow on a simulator (loopback transport).
+
+## Version 1.1.0 (real iPhone and Mac, one Apple ID)
+
+- [ ] **Update from 1.0.0.** Install the TestFlight build over the App Store version: same fingerprint, contacts and chats, no key-change banner on anyone's phone, backup still "Backed up".
+- [ ] **Link the Mac.** Mac: Link to my phone. iPhone: Settings › Linked devices › Link a device, scan, compare the digits, Approve. The iPhone says "linked" within half a minute. The Mac shows the chats. Settings on the Mac says **Secure Enclave**.
+- [ ] **In step.** A message written on either appears on the other; a chat read on one loses its badge on the other within a minute; block and unblock someone.
+- [ ] **Different Apple ID.** Repeat with the Mac signed in to another account: the phone says the Apple IDs differ, and sends nothing.
+- [ ] **Unlink.** From the iPhone: the Mac returns to the first screen.
+- [ ] **Change the key.** Link again, then Unlink all and change my key: a contact on 1.1.0 sees the banner and can still read and write. Scan the new code and make a new backup.
+- [ ] **Files.** In a chat, + › Files and + › iCloud Drive each send a document. (UI tests skip this on a simulator kept on an external disk.)
+- [ ] **Profiles.** Add one, exchange codes with a contact on 1.1.0, write both ways, and check the alert says "New message · <profile>".

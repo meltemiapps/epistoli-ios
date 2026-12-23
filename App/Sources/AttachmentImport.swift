@@ -133,3 +133,51 @@ struct PickedMedia: Transferable, Sendable {
         }
     }
 }
+
+/// A file dropped on a chat, or dragged out of one on the Mac.
+struct DroppedFile: Transferable, Sendable {
+    let name: String
+    let type: UTType?
+    let content: @Sendable () async throws -> Data
+
+    init(name: String, type: UTType?, content: @escaping @Sendable () async throws -> Data) {
+        self.name = name
+        self.type = type
+        self.content = content
+    }
+
+    /// The bytes, or why they can't be sent.
+    func attachment(limit: Int = AttachmentLimits.maxBytes) async throws -> OutgoingAttachment {
+        let data = try await content()
+        guard data.count <= limit else { throw AttachmentImport.Failure.tooLarge }
+        return OutgoingAttachment(data: data, name: name, mime: type?.preferredMIMEType ?? "application/octet-stream", source: .files)
+    }
+
+    static var transferRepresentation: some TransferRepresentation {
+        // Read while the drop still allows it; a failure is kept, and shown in the chat.
+        FileRepresentation(contentType: .item) { file in
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Drag-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let safe = file.name.replacingOccurrences(of: "/", with: "-")
+            let url = folder.appendingPathComponent(safe.isEmpty ? "attachment" : safe)
+            try await file.content().write(to: url, options: [.completeFileProtection])
+            return SentTransferredFile(url)
+        } importing: { received in
+            let url = received.file
+            let result = Result { try AttachmentImport.file(at: url, source: .files) }
+            return DroppedFile(name: url.lastPathComponent, type: UTType(filenameExtension: url.pathExtension)) { try result.get().data }
+        }
+    }
+}
+
+extension DroppedFile {
+    /// An attachment dragged out of a chat.
+    @MainActor
+    init(message: ChatMessage, info: AttachmentInfo, data: @escaping @MainActor () -> Data?) {
+        let name = info.name
+        self.init(name: name, type: UTType(mimeType: info.mime)) {
+            guard let found = await data() else { throw AttachmentImport.Failure.unreadable("that file") }
+            return found
+        }
+    }
+}

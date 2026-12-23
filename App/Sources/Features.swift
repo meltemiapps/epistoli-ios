@@ -18,7 +18,7 @@ enum PrivacyCopy {
         if perChatPGPToggle { parts.append("You can switch it off per chat.") }
         parts.append("Every message also travels over TLS.")
         parts.append("No accounts, analytics, ads or tracking.")
-        parts.append("Nothing leaves your phone except to the people you message, through your own iCloud\(googleDrive ? " or Google Drive" : "").")
+        parts.append("Nothing leaves your device except to the people you message and the devices you link, through your own iCloud\(googleDrive ? " or Google Drive" : "").")
         if keyBackup { parts.append("A key backup, if you make one, goes only to your own iCloud, locked with your passphrase.") }
         return parts.joined(separator: " ")
     }

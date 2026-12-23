@@ -70,6 +70,7 @@ struct ReportEmail: Equatable {
         case .text(let text): text
         case .attachment(let info): "[attachment: \(info.name)]"
         case .pgpSetting(let on): "[PGP turned \(on ? "on" : "off")]"
+        case .keyChange: "[key changed]"
         }
     }
 

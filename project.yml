@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: com.meltemiapps
   deploymentTarget:
     iOS: "26.0"
+    macOS: "26.0"
   createIntermediateGroups: true
 configFiles:
   Debug: Config/Base.xcconfig
@@ -82,6 +83,10 @@ targets:
     platform: iOS
     sources:
       - AppTests
+      # A database written by 1.0.0, for the upgrade test.
+      - path: Packages/Messaging/Tests/MessagingTests/Fixtures
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: Epistoli
       - package: KeyExchange
@@ -95,13 +100,92 @@ targets:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - UITests
+      - path: UITests
+        excludes: [Mac]
     dependencies:
       - target: Epistoli
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.meltemiapps.epistoli.uitests
         GENERATE_INFOPLIST_FILE: YES
+  EpistoliMac:
+    # The same sources and packages as the iOS app, the same bundle ID and iCloud container: one App
+    # Store record and one download for iPhone, iPad and Mac.
+    type: application
+    platform: macOS
+    sources:
+      - App/Sources
+      - App/Resources
+      - path: docs/THIRD_PARTY_NOTICES.md
+        buildPhase: resources
+    dependencies:
+      - package: EpistoliCore
+      - package: SealedCrypto
+      - package: SealedStorage
+      - package: KeyExchange
+        product: KeyExchange
+      - package: Messaging
+      - package: GRDB
+        product: GRDB
+    info:
+      path: App/Mac/Info.plist
+      properties:
+        CFBundleDisplayName: $(BRAND_DISPLAY_NAME)
+        CFBundleName: $(BRAND_DISPLAY_NAME)
+        BrandASCIIName: $(BRAND_ASCII_NAME)
+        CloudKitContainer: $(BRAND_CLOUDKIT_CONTAINER)
+        SupportEmail: $(BRAND_SUPPORT_EMAIL)
+        TermsURL: $(BRAND_TERMS_URL)
+        TransportKind: $(TRANSPORT_KIND)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleIconName: AppIcon
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.social-networking
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSCameraUsageDescription: "Scan a family member's $(BRAND_DISPLAY_NAME) code to add their key"
+    settings:
+      base:
+        PRODUCT_NAME: Epistoli
+        PRODUCT_MODULE_NAME: Epistoli
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(EPISTOLI_TEST_CONDITIONS)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: $(MAC_ENTITLEMENTS)
+  EpistoliMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - AppTests
+      # A database written by 1.0.0, for the upgrade test.
+      - path: Packages/Messaging/Tests/MessagingTests/Fixtures
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: EpistoliMac
+      - package: KeyExchange
+        product: KeyExchangeTestSupport
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.meltemiapps.epistoli.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_ENTITLEMENTS: ""
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Epistoli.app/Contents/MacOS/Epistoli
+        BUNDLE_LOADER: $(TEST_HOST)
+  EpistoliMacUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - UITests/Shared
+      - UITests/Mac
+    dependencies:
+      - target: EpistoliMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.meltemiapps.epistoli.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_ENTITLEMENTS: ""
 schemes:
   Epistoli:
     build:
@@ -119,3 +203,30 @@ schemes:
     test:
       targets:
         - EpistoliUITests
+  EpistoliMac:
+    build:
+      targets:
+        EpistoliMac: all
+        EpistoliMacTests: [test]
+    test:
+      targets:
+        - EpistoliMacTests
+  EpistoliMacUI:
+    build:
+      targets:
+        EpistoliMac: all
+        EpistoliMacUITests: [test]
+    test:
+      targets:
+        - EpistoliMacUITests
+  EpistoliMacMenus:
+    # The menu and shortcut tests need the app itself to start with the demo data.
+    build:
+      targets:
+        EpistoliMac: all
+        EpistoliMacTests: [test]
+    test:
+      commandLineArguments:
+        "-demo.data YES": true
+      targets:
+        - EpistoliMacTests

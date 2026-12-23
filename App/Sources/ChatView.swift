@@ -26,7 +26,11 @@ struct ChatView: View {
     @State private var preview: URL?
     @State private var confirmingBlock = false
     @State private var reporting = false
+    @State private var dropping = false
     @FocusState private var composing: Bool
+    @Environment(\.scenePhase) private var scenePhase
+    /// Chats › Attach File… on the Mac.
+    static let attachRequested = Notification.Name("attachRequested")
 
     struct PendingSend: Identifiable {
         let id = UUID()
@@ -108,8 +112,33 @@ struct ChatView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
+            .overlay {
+                if dropping {
+                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                        .strokeBorder(.white.opacity(0.9), style: StrokeStyle(lineWidth: 3, dash: [10, 8]))
+                        .background(.black.opacity(0.25), in: .rect(cornerRadius: 28, style: .continuous))
+                        .overlay { Label("Drop to send", systemImage: "paperclip").font(.system(size: 20, weight: .semibold)) }
+                        .padding(12)
+                        .allowsHitTesting(false)
+                }
+            }
             .animation(.smooth(duration: 0.25), value: attaching)
             .appScreen()
+            .dropDestination(for: DroppedFile.self) { files, _ in
+                guard other?.isBlocked != true, !files.isEmpty else { return false }
+                guarded(changed) { for file in files { await send(dropped: file) } }
+                return true
+            } isTargeted: {
+                dropping = $0 && other?.isBlocked != true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: Self.attachRequested)) { _ in
+                guard other?.isBlocked != true else { return }
+                fileSource = .files
+                pickingFile = true
+            }
+            // Read once it's on screen and the app is in front.
+            .onChange(of: model.revision, initial: true) { if scenePhase == .active { model.markRead(id) } }
+            .onChange(of: scenePhase) { _, phase in if phase == .active { model.markRead(id) } }
             .task { await model.alerts.chatOpened() }
             .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .any(of: [.images, .videos]))
             .onChange(of: photo) { _, item in
@@ -171,6 +200,14 @@ struct ChatView: View {
             }
         } else {
             ContentUnavailableView("No chat", systemImage: "bubble.left.and.exclamationmark.bubble.right").appScreen()
+        }
+    }
+
+    private func send(dropped file: DroppedFile) async {
+        do {
+            await model.send(attachment: try await file.attachment(), in: id)
+        } catch {
+            model.sendError = AppModel.describe(attachmentError: error, what: "that file")
         }
     }
 
@@ -352,6 +389,13 @@ private struct MessageRow: View {
                 .background(.black.opacity(0.32), in: .capsule)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("chat.setting")
+        case .keyChange:
+            Label("\(model.name(of: message.sender)) has a new key. Scan their code in person to check it.", systemImage: "key")
+                .font(.system(size: 12, weight: .semibold))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(.black.opacity(0.32), in: .rect(cornerRadius: 14, style: .continuous))
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("chat.keyChange")
         case .text, .attachment:
             VStack(alignment: message.outgoing ? .trailing : .leading, spacing: 3) {
                 if showSender && !message.outgoing {
@@ -376,28 +420,33 @@ private struct MessageRow: View {
                 .containerRelativeFrame(.horizontal, alignment: message.outgoing ? .trailing : .leading) { width, _ in width * 0.76 }
                 .accessibilityIdentifier(message.outgoing ? "bubble.mine" : "bubble.theirs")
         case .attachment(let info):
+            let isHere = model.hasAttachment(message)
             Button { open(info) } label: {
                 HStack(spacing: 10) {
-                    AttachmentTile(info: info)
+                    AttachmentTile(message: message, info: info, isHere: isHere)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(info.name).font(.system(size: 16, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                        Text(info.detail).font(.system(size: 12)).opacity(0.9)
+                        Text(isHere ? info.detail : "Not on this device").font(.system(size: 12)).opacity(0.9)
                     }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 10)
                 .bubble(mine: message.outgoing)
             }
             .buttonStyle(.plain)
+            .disabled(!isHere)
+            #if os(macOS)
+            .draggable(DroppedFile(message: message, info: info, data: { model.attachmentData(of: message) }))
+            #endif
             .frame(maxWidth: 300, alignment: message.outgoing ? .trailing : .leading)
             .accessibilityIdentifier(message.outgoing ? "attachment.mine" : "attachment.theirs")
-        case .pgpSetting:
+        case .pgpSetting, .keyChange:
             EmptyView()
         }
     }
 
     /// Writes a decrypted copy for Quick Look, in its own folder, removed when the preview closes.
     private func open(_ info: AttachmentInfo) {
-        guard let data = model.attachmentData(info) else { return }
+        guard let data = model.attachmentData(of: message) else { return }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Preview-\(UUID().uuidString)", isDirectory: true)
         let safeName = info.name.replacingOccurrences(of: "/", with: "-")
         let url = folder.appendingPathComponent(safeName.isEmpty ? "attachment" : safeName)
@@ -414,13 +463,15 @@ private struct MessageRow: View {
 /// The icon tile of an attachment card; a thumbnail for photos.
 private struct AttachmentTile: View {
     @Environment(AppModel.self) private var model
+    let message: ChatMessage
     let info: AttachmentInfo
-    @State private var thumbnail: UIImage?
+    let isHere: Bool
+    @State private var thumbnail: CGImage?
 
     var body: some View {
         ZStack {
             if let thumbnail {
-                Image(uiImage: thumbnail).resizable().scaledToFill()
+                Image(decorative: thumbnail, scale: 1).resizable().scaledToFill()
             } else {
                 Image(systemName: info.mime.hasPrefix("image/") ? "photo" : info.mime.hasPrefix("video/") ? "film" : "doc")
                     .font(.system(size: 20))
@@ -430,9 +481,9 @@ private struct AttachmentTile: View {
         .background(.white.opacity(0.3))
         .clipShape(.rect(cornerRadius: 12, style: .continuous))
         .accessibilityHidden(true)
-        .task(id: info.blob) {
-            guard info.mime.hasPrefix("image/"), let data = model.attachmentData(info) else { return }
-            thumbnail = await Task.detached { UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 132, height: 132)) }.value
+        .task(id: isHere) {
+            guard info.mime.hasPrefix("image/"), let data = model.attachmentData(of: message) else { return }
+            thumbnail = await Task.detached { Bitmap.thumbnail(of: data, side: 132) }.value
         }
     }
 }
@@ -451,7 +502,7 @@ private struct BubbleSurface: ViewModifier {
                 // Demo: the accent at 70% over the background, as glass.
                 content
                     .background(.black.opacity(0.12), in: shape)
-                    .glassEffect(.regular.tint(appearance.accentFill.opacity(0.7)), in: shape)
+                    .tintedGlass(appearance.accentFill.opacity(0.7), in: shape)
                     .overlay(shape.strokeBorder(.white.opacity(0.35), lineWidth: 1))
             }
         } else {
@@ -487,6 +538,10 @@ private struct Composer: View {
             .accessibilityIdentifier("chat.attach")
 
             TextField("Message", text: $draft, axis: .vertical)
+                .textFieldStyle(.plain)
+                #if os(macOS)
+                .onSubmit { if canSend { send() } }   // Return sends; Option-Return starts a new line
+                #endif
                 .font(.system(size: 16))
                 .lineLimit(1...5)
                 .focused(composing)
@@ -523,7 +578,7 @@ struct AttachSheet: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
         VStack(spacing: 8) {
-            Text(pgp ? "Attach, encrypted on your phone before it leaves"
+            Text(pgp ? "Attach, encrypted on this device before it leaves"
                      : "Attach. PGP is off for this chat: protected in transit only")
                 .font(.system(size: 13)).opacity(0.95)
                 .multilineTextAlignment(.center)
@@ -547,7 +602,7 @@ struct AttachSheet: View {
                 shape.fill(Color(white: 0.12))
             } else {
                 shape.fill(Color(red: 30 / 255, green: 30 / 255, blue: 40 / 255).opacity(0.55))
-                    .glassEffect(.regular, in: shape)
+                    .tintedGlass(nil, in: shape)
             }
         }
         .overlay(shape.strokeBorder(.white.opacity(0.4), lineWidth: 1))

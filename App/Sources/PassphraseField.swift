@@ -1,5 +1,7 @@
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 import KeyExchange
 
 /// Every backup passphrase field: create, change, check, Back up now, and the three restores
@@ -47,6 +49,30 @@ struct PassphraseField: View {
     }
 }
 
+#if os(macOS)
+/// The Mac doesn't rewrite what is typed in a secure field; the revealed one turns correction off.
+private struct PassphraseTextField: View {
+    let prompt: String
+    @Binding var text: String
+    let secure: Bool
+    let isNew: Bool
+    let identifier: String
+    let accessibilityLabel: String
+    let onSubmit: (() -> Void)?
+
+    var body: some View {
+        let label = Text(prompt).foregroundStyle(.white.opacity(0.7))
+        Group {
+            if secure { SecureField("", text: $text, prompt: label) } else { TextField("", text: $text, prompt: label).autocorrectionDisabled() }
+        }
+        .textFieldStyle(.plain)
+        .font(.system(size: 16))
+        .onSubmit { onSubmit?() }
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier(identifier)
+    }
+}
+#else
 /// A `UITextField` with every iOS text substitution turned off.
 private struct PassphraseTextField: UIViewRepresentable {
     let prompt: String
@@ -105,3 +131,4 @@ private struct PassphraseTextField: UIViewRepresentable {
         }
     }
 }
+#endif

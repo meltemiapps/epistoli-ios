@@ -55,6 +55,19 @@ Code: `Packages/KeyExchange/Sources/KeyExchange/KeyBackup.swift` (contents, seal
 - **Staying current:** the phone keeps the date and a SHA-256 digest of the backup's public parts (a Keychain item, `key-backup.state`). When contacts or keys change, Settings shows "Out of date", and after a new contact or key the app offers to back up. "Back up now" asks for the passphrase and checks it against the backup in iCloud first, so a typo can't change it.
 - **What Apple sees:** one opaque OpenPGP message of a few KB (behind the 5-byte header, which only names the normalisation version) in the person's own private database, and when it changes.
 
+## Linked devices and profiles (1.1.0)
+
+No new record types, fields or indexes: Production needs **no schema deployment** for 1.1.0. These records reuse `KeyBackup` (field `backup`) in the default zone of the private database. All hold ciphertext, except the public half of a one-time key in `link-…-hello` and a one-time random number in `link-…-number`.
+
+| Record name | What |
+|---|---|
+| `key-backup` | The first profile's key backup, unchanged from 1.0.0 |
+| `key-backup-<hash>`, `key-backup-index` | The key backups of further profiles, and the list of their names |
+| `link-<id>-hello`, `link-<id>-number`, `link-<id>-package` | One linking attempt, deleted when it ends (`docs/LINKED_DEVICES.md`) |
+| `device-<hmac>` (two per device) | The state of one linked device, and its device list. A removed device has one that tells it to erase itself |
+
+Chats of a further profile are in zones named `p-<12 hex>-<hash>`, so each profile fetches only its own. Its contacts join through single-use links from the zone's share, not by iCloud user record name (`docs/PROFILES.md`).
+
 ## Invites
 
 How a new participant learns where a conversation is. Code: `CloudKitTransport.prepare` and `fetch`; tests: the "Invites in the public database" section of `CloudKitTransportTests`.
@@ -122,6 +135,7 @@ Not done in this branch: these steps register identifiers with Apple and sign bu
    CODE_SIGN_STYLE = Automatic
    CODE_SIGN_ENTITLEMENTS = App/Epistoli.entitlements
    TRANSPORT_KIND = cloudkit
+   MAC_ENTITLEMENTS = App/Mac/Epistoli.entitlements
    ```
    Then run `xcodegen generate`. `App/Epistoli.entitlements` asks for CloudKit on the container, and `aps-environment = development` for Xcode builds. Xcode's automatic signing uses the production push environment for TestFlight and App Store builds.
 3. **Add the `Invite.recipient` index:**

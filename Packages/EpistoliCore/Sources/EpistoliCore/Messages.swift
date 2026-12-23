@@ -50,6 +50,21 @@ public enum Lamport {
     /// The local counter after receiving a message with `received`.
     public static func merge(local: UInt64, received: UInt64) -> UInt64 { max(local, received) }
 
+    /// The highest counter taken as it is: 2^62, well inside the database's signed 64-bit integers.
+    public static let maximum: UInt64 = 1 << 62
+    /// How far ahead of the chat's own counter a message may jump: 2^32.
+    public static let maximumJump: UInt64 = 1 << 32
+
+    /// The counter a received message is stored with. One that is absurdly far ahead counts as the
+    /// next message here, and moves our own counter by one only. Refusing it instead would let one
+    /// member jump some phones' counters and have everyone else refuse what those phones send.
+    /// Without any limit one message could push the counter to the end of its range: 1.0.0 stopped
+    /// when it stored such a value, and nobody could have written in that chat again.
+    public static func accepted(_ received: UInt64, local: UInt64) -> UInt64 {
+        let local = min(local, maximum)
+        return received <= maximum && received <= local + maximumJump ? received : local + 1
+    }
+
     /// Display order: by counter, ties broken by sender address, then message ID. Every phone
     /// sorts the same messages the same way, whatever order they arrived in.
     public static func precedes(_ a: (lamport: UInt64, sender: String, id: UUID),
@@ -114,10 +129,21 @@ public enum MessageContent: Equatable, Sendable {
     case attachment(AttachmentInfo)
     /// Someone turned PGP on or off for the chat. Shown as a line in the chat.
     case pgpSetting(on: Bool)
+    /// The sender has a new key (docs/WIRE_FORMAT.md, "Key changes"). The envelope is signed with the
+    /// old key. The contact becomes Unverified until their code is scanned again. From 1.1.0.
+    case keyChange(publicKey: Data)
+
+    /// Text and files count as unread; notices don't.
+    public var isNotice: Bool {
+        switch self {
+        case .text, .attachment: false
+        case .pgpSetting, .keyChange: true
+        }
+    }
 }
 
 extension MessageContent: Codable {
-    private enum CodingKeys: String, CodingKey { case type, text, attachment, on }
+    private enum CodingKeys: String, CodingKey { case type, text, attachment, on, publicKey }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -125,6 +151,7 @@ extension MessageContent: Codable {
         case "text": self = .text(try c.decode(String.self, forKey: .text))
         case "attachment": self = .attachment(try c.decode(AttachmentInfo.self, forKey: .attachment))
         case "pgpSetting": self = .pgpSetting(on: try c.decode(Bool.self, forKey: .on))
+        case "keyChange": self = .keyChange(publicKey: try c.decode(Data.self, forKey: .publicKey))
         case let other:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown content type \(other)")
         }
@@ -139,6 +166,8 @@ extension MessageContent: Codable {
             try c.encode("attachment", forKey: .type); try c.encode(info, forKey: .attachment)
         case .pgpSetting(let on):
             try c.encode("pgpSetting", forKey: .type); try c.encode(on, forKey: .on)
+        case .keyChange(let publicKey):
+            try c.encode("keyChange", forKey: .type); try c.encode(publicKey, forKey: .publicKey)
         }
     }
 }
@@ -198,6 +227,9 @@ public struct Payload: Codable, Equatable, Sendable {
         self.sentAt = sentAt
         self.content = content
     }
+
+    /// 1 January 1970 to the end of the year 9999. The date is only shown, but it is stored.
+    public static let sentAtRange = Date(timeIntervalSince1970: 0)...Date(timeIntervalSince1970: 253_402_300_799)
 
     public func encoded() throws -> Data { try WireJSON.encoder.encode(self) }
     public static func decode(_ data: Data) throws -> Payload { try WireJSON.decoder.decode(Payload.self, from: data) }

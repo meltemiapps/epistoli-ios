@@ -91,6 +91,8 @@ struct Note: View {
                 Image(systemName: systemImage).font(.system(size: 18)).opacity(0.9)
                 Text(text).font(.system(size: 14)).lineSpacing(2).opacity(0.95)
             }
+            .accessibilityElement(children: .ignore)   // read as one sentence, without the icon's name
+            .accessibilityLabel(text)
         }
     }
 }
