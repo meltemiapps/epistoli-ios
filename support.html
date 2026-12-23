@@ -14,7 +14,7 @@
     <img src="icon-256.png" alt="" width="72" height="72">
     <div>
       <p class="name">Επιστολή · Epistoli</p>
-      <p class="tagline">Private family messenger for iPhone and iPad</p>
+      <p class="tagline">Private family messenger for iPhone, iPad and Mac</p>
     </div>
   </header>
 
@@ -28,7 +28,7 @@
   <section class="card">
     <h1>Support</h1>
     <p>Epistoli is a private messenger for families and close friends. There's no account to create. You add people by scanning their QR code in person, and messages are end-to-end encrypted with OpenPGP and kept in iCloud.</p>
-    <p>You need an iPhone or iPad signed in to iCloud. Each person needs their own device with Epistoli installed.</p>
+    <p>You need an iPhone, iPad or Mac signed in to iCloud. Each person needs their own device with Epistoli installed. The Mac app, linked devices and profiles need version 1.1 or later.</p>
     <p>Can't find an answer here? Email <a href="mailto:support@meltemiapps.co.uk">support@meltemiapps.co.uk</a>.</p>
   </section>
 
@@ -36,7 +36,7 @@
     <h2>Getting started</h2>
     <ol>
       <li>Open Epistoli and type the name your family will see.</li>
-      <li>Tap <strong>Create my key</strong>. Your key is made on your device and stays there.</li>
+      <li>Tap <strong>Create my key</strong>. Your key is made on your device. If you already use Epistoli on another device, tap <strong>Link to my phone</strong> instead.</li>
       <li>Add your first contact (see below).</li>
     </ol>
   </section>
@@ -72,6 +72,37 @@
     </ol>
   </section>
 
+  <section class="card" id="linked">
+    <h2>Using several devices</h2>
+    <p>Use the same key, contacts and chats on your iPhone, iPad and Mac. <strong>Every device must be signed in to the same Apple ID.</strong></p>
+    <ol>
+      <li>On the new device, install Epistoli and tap <strong>Link to my phone</strong>. It shows a QR code, which works once and for 10 minutes.</li>
+      <li>On your phone, go to <strong>Settings › Linked devices › Link a device</strong> and scan the code.</li>
+      <li>Both devices show six digits. If they're the same, approve on the phone. <strong>If they differ, don't approve.</strong></li>
+    </ol>
+    <p>Recent messages come across. Older photos and files may show "Not on this device".</p>
+    <h3>Unlinking a device</h3>
+    <p>In <strong>Settings › Linked devices</strong>, tap <strong>Unlink…</strong>. The device erases your key and chats the next time it's online. Until then it can still read new messages.</p>
+    <h3>A lost or stolen device</h3>
+    <ol>
+      <li>Tap <strong>Unlink all and change my key…</strong> in the same place. The lost device can't read messages sent with your new key. Messages already on it can't be taken back.</li>
+      <li>Remove the device from your Apple ID in the Settings app.</li>
+      <li>Link the devices you still have again, and make a new backup.</li>
+      <li>Let your contacts scan your new code in person. Until they do, they see that your key changed. Contacts still on version 1.0 can't read your new messages until they've scanned it.</li>
+    </ol>
+  </section>
+
+  <section class="card" id="profiles">
+    <h2>Profiles</h2>
+    <p>A profile is a separate identity with its own key, name, contacts, chats, backup and look. Go to <strong>Settings › Profiles</strong> to add one, and switch between them above the chats list. You can have up to five.</p>
+    <ul>
+      <li>Back up each profile separately.</li>
+      <li>People you message from an added profile need version 1.1 or later to write back.</li>
+      <li>All profiles use your device's Apple ID. The <a href="privacy.html">privacy policy</a> explains who can and can't connect them.</li>
+      <li>To remove an added profile, switch to it, back it up, then use <strong>Settings › Backup › Erase key from this device</strong>.</li>
+    </ul>
+  </section>
+
   <section class="card" id="block-report">
     <h2>Blocking and reporting</h2>
     <h3>Block</h3>
@@ -84,8 +115,8 @@
     <h2>Deleting your data</h2>
     <p>We don't hold any of your data, so you can delete all of it yourself:</p>
     <ol>
-      <li><strong>Erase your key:</strong> in Epistoli, go to <strong>Settings › Backup › Erase key from this device</strong>. This is available when your backup is up to date, so you can still restore later. To remove the backup too, tap <strong>Delete backup</strong> first.</li>
-      <li><strong>Delete the app:</strong> touch and hold the Epistoli icon, then tap <strong>Remove App › Delete App</strong>. This removes your contacts and chats from the device.</li>
+      <li><strong>Erase your key:</strong> in Epistoli, go to <strong>Settings › Backup › Erase key from this device</strong>. This is available when your backup is up to date, so you can still restore later. Do it in each profile, and on each linked device. To remove the backup too, tap <strong>Delete backup</strong> first.</li>
+      <li><strong>Delete the app:</strong> touch and hold the Epistoli icon, then tap <strong>Remove App › Delete App</strong>. This removes your contacts and chats from the device. On a Mac, move Epistoli from Applications to the Bin.</li>
       <li><strong>Remove Epistoli data from iCloud:</strong> open the <strong>Settings</strong> app, tap your name, then <strong>iCloud › Storage</strong> (or <strong>Manage Account Storage</strong>), then <strong>Epistoli › Delete Data</strong>. This deletes the chats you started and your key backup. Copies of shared chats stay in the iCloud of whoever started them.</li>
     </ol>
   </section>
