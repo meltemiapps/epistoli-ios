@@ -61,6 +61,15 @@ export PATH="$TOOLS:$PATH"
 # Reproducibility: zero archive member dates (honoured by Apple's libtool/ar).
 export ZERO_AR_DATE=1
 
+# Reproducibility: gomobile always passes -fembed-bitcode, which stores clang's full command line in
+# every object, including Xcode's own path (/Applications/Xcode.app on one machine,
+# /Applications/Xcode_27.2.app on the CI runner). Apple has not used bitcode since Xcode 14, so drop
+# the flag with clang's own override ("#": quietly; "x": remove this argument).
+# Go's cache doesn't know about the override, so use a cache of our own: never reuse an object built
+# with the flag, or leave one built without it for another project.
+export CCC_OVERRIDE_OPTIONS="# x-fembed-bitcode"
+export GOCACHE="$TOOLS/gocache-no-bitcode"
+
 echo "build_gopenpgp: binding $NAME (GopenPGP $GOPENPGP_VERSION) for ios, iossimulator, macos"
 rm -rf "$OUT"
 mkdir -p "$OUT_DIR"
@@ -91,6 +100,16 @@ for p in out.glob("*/*.framework/**/Info.plist"):
     p.write_bytes(plistlib.dumps(f, fmt=plistlib.FMT_XML, sort_keys=True))
 PY
 
+# No path of this machine may be left in a library: it would change the checksum elsewhere.
+while IFS= read -r -d '' lib; do
+  found="$(strings -a "$lib" | grep -oE '/(Applications|Users|Volumes|opt)/[^ ]*' | LC_ALL=C sort -u || true)"
+  if [[ -n "$found" ]]; then
+    echo "build_gopenpgp: ${lib#"$OUT/"} contains paths of this machine:" >&2
+    head -5 <<<"$found" >&2
+    exit 1
+  fi
+done < <(find "$OUT" -type f -name "$NAME" -print0)
+
 # Checksum: SHA-256 of the sorted list of "<sha256>  <relative path>" for every file.
 sum="$(cd "$OUT" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1)"
 xcode_build="$(xcodebuild -version | awk '/Build version/ {print $3}')"
@@ -109,6 +128,8 @@ elif [[ -z "$expected" ]]; then
   if [[ "$MODE" == "--strict" ]]; then exit 1; fi
 elif [[ "$expected" != "$sum" ]]; then
   echo "build_gopenpgp: CHECKSUM MISMATCH for Xcode $xcode_build: expected $expected, got $sum" >&2
+  echo "build_gopenpgp: compiled files, to compare with a build on another machine:" >&2
+  (cd "$OUT" && find . -type f -name "$NAME" -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256) >&2
   exit 1
 else
   echo "build_gopenpgp: checksum matches scripts/gopenpgp.lock"
