@@ -6,6 +6,11 @@ import AppKit
 #endif
 import OSLog
 import SwiftUI
+#if DEBUG || DEMO_DATA
+import SealedStorage
+import KeyExchange
+import Messaging
+#endif
 import UserNotifications
 
 /// The part of UNUserNotificationCenter the app uses, so tests can count the prompts.
@@ -260,22 +265,39 @@ enum SoakRefresh {
 #endif
 
 #if DEBUG || DEMO_DATA
-/// Soak test only: sends a message every two seconds. `soak.sent` and `soak.stored` count what was
-/// sent and what is in the chat.
+/// Soak test only: sends a message every two seconds and looks for a file lock every second. Prints,
+/// each 15 seconds, what was sent, what is in the database, and how often a lock stayed.
+/// Release builds need `OTHER_SWIFT_FLAGS="$(inherited) -DDEMO_DATA"`, for `FileLockProbe` too.
+@MainActor
 enum SoakSender {
-    @MainActor static func send(from model: AppModel) {
-        guard UserDefaults.standard.bool(forKey: "soak.refresh") else { return }
+    private static var looks = 0, midWrite = 0, held = 0
+
+    static func send(from model: AppModel) {
+        guard UserDefaults.standard.bool(forKey: "soak.refresh"), let env = model.env else { return }
+        let start = Date(), file = env.databaseURL
+        Task {
+            while true {
+                try? await Task.sleep(for: .seconds(1))
+                looks += 1
+                var found = 0
+                for _ in 0..<5 where FileLockProbe.isLocked(file) { found += 1; try? await Task.sleep(for: .milliseconds(100)) }
+                if found == 5 { held += 1 } else if found > 0 { midWrite += 1 }
+            }
+        }
         Task {
             var sent = 0
-            while !Task.isCancelled {
+            guard let chat = model.conversations.first?.id else { return }
+            while true {
                 try? await Task.sleep(for: .seconds(2))
-                guard let chat = model.conversations.first?.id else { continue }
                 await model.send(text: "soak \(sent)", in: chat)
                 sent += 1
-                let texts = model.messages(in: chat).compactMap { if case .text(let text) = $0.content { text } else { nil } }.filter { $0.hasPrefix("soak ") }
-                UserDefaults.standard.set(sent, forKey: "soak.sent")
-                UserDefaults.standard.set(Set(texts).count == texts.count ? texts.count : -1, forKey: "soak.stored")
-                UserDefaults.standard.set(AppLifetime.shared.isBackground, forKey: "soak.background")
+                guard sent % 7 == 0 else { continue }
+                let stored = try? await AppLifetime.shared.during("Counting") {
+                    try env.conversations.messages(in: chat).filter { if case .text(let text) = $0.content { text.hasPrefix("soak ") } else { false } }.count
+                }
+                let background = AppLifetime.shared.isBackground, suspended = DatabaseSuspension.shared.isSuspended
+                print("SOAK t=\(Int(-start.timeIntervalSinceNow)) background=\(background) suspended=\(suspended) sent=\(sent) stored=\(stored ?? -1) looks=\(looks) midwrite=\(midWrite) held=\(held)")
+                fflush(stdout)
             }
         }
     }

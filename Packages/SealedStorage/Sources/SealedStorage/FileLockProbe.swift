@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG || DEMO_DATA
 import Foundation
 import Synchronization
 
