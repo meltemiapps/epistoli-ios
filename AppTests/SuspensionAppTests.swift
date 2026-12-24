@@ -42,15 +42,35 @@ final class SuspensionAppTests: XCTestCase {
 
     override func tearDown() async throws {
         DatabaseSuspension.shared.resume()
-        for env in environments { try? env.eraseFromDevice() }
+        for env in environments { try? env.database.close() }
         try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// As `AppEnvironment.make`, but with the keys in memory: locks are what matters here, and the
+    /// Mac's Keychain and Secure Enclave need a signed app, which CI doesn't have.
+    private func environment(in own: URL) throws -> AppEnvironment {
+        let secrets = MemorySecretStore(), wrapper = try SecureEnclaveKeyWrapper.ephemeral()
+        let file = own.appendingPathComponent("store.sqlite"), cloud = folder.appendingPathComponent("cloud", isDirectory: true)
+        let database = try SealedDatabase.open(at: file, key: DatabaseKeyProvider(store: secrets, wrapper: wrapper).key(), migrator: AppEnvironment.migrator)
+        return AppEnvironment(identities: IdentityStore(store: secrets, wrapper: wrapper),
+                              contacts: ContactStore(db: database), conversations: ConversationStore(db: database),
+                              sync: SyncStore(db: database),
+                              items: FolderPrivateStore(folder: cloud.appendingPathComponent("private", isDirectory: true)),
+                              profile: .first, otherStates: { [] },
+                              transportKind: .loopback, loopbackRoot: cloud, cloud: nil,
+                              cloudState: own.appendingPathComponent("CloudKit"),
+                              backups: FolderKeyBackupStore(folder: cloud.appendingPathComponent("backup", isDirectory: true)),
+                              ledger: KeyBackupLedger(store: secrets),
+                              database: database, databaseURL: file,
+                              secrets: KeychainStore(service: id), wrapperTag: id,
+                              installMarker: InstallMarker(databaseURL: file),
+                              databaseExisted: false)
     }
 
     private func model(_ name: String, _ lifetime: AppLifetime) async throws -> (AppModel, URL) {
         let own = folder.appendingPathComponent(name, isDirectory: true)
         try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
-        let env = try AppEnvironment.make(service: id + name, wrapperTag: id + name + ".wrap", databaseURL: own.appendingPathComponent("store.sqlite"),
-                                          loopbackRoot: folder.appendingPathComponent("cloud", isDirectory: true))
+        let env = try environment(in: own)
         environments.append(env)
         let defaults = UserDefaults(suiteName: id)!
         let model = AppModel(environment: { env }, defaults: defaults)
