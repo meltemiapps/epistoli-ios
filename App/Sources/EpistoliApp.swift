@@ -34,6 +34,7 @@ struct EpistoliApp: App {
             .onReceive(NotificationCenter.default.publisher(for: AppDelegate.fetchRequested)) { _ in
                 Task { await profiles.receiveAll() }
             }
+            .onReceive(NotificationCenter.default.publisher(for: AppLifetime.returned)) { _ in profiles.reload() }
             .onReceive(NotificationCenter.default.publisher(for: AppDelegate.profileRequested)) { note in
                 if let raw = note.object as? String { profiles.activate(ProfileID(raw: raw)) }
             }

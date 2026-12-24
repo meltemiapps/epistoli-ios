@@ -13,7 +13,7 @@ private func identityStore() throws -> (IdentityStore, MemorySecretStore, Secure
     return (IdentityStore(store: secrets, wrapper: wrapper), secrets, wrapper)
 }
 
-private func database() throws -> DatabasePool {
+private func database() throws -> SealedQueue {
     var migrator = DatabaseMigrator()
     ContactStore.registerMigrations(in: &migrator)
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("kx-\(UUID().uuidString).sqlite")

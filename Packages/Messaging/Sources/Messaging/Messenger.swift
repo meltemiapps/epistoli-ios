@@ -5,6 +5,7 @@ import OSLog
 import EpistoliCore
 import KeyExchange
 import SealedCrypto
+import SealedStorage
 
 public struct OutgoingAttachment: Sendable {
     public var data: Data
@@ -109,13 +110,15 @@ public final class Messenger: Sendable {
     @discardableResult
     public func send(attachment: OutgoingAttachment, in id: ConversationID) async throws -> ChatMessage {
         guard attachment.data.count <= AttachmentLimits.maxBytes else { throw MessagingError.attachmentTooLarge }
-        let conversation = try conversation(id)
-        let recipients = try recipients(of: conversation)
+        let (conversation, recipients, mailboxes) = try await DatabaseSuspension.shared.retrying {
+            let conversation = try conversation(id)
+            return (conversation, try recipients(of: conversation), try mailboxes())
+        }
         let blobID = UUID()
         let blob = conversation.pgp
             ? try SealedCrypto.encrypt(attachment.data, to: readers(recipients), signedBy: identity.privateKey)
             : attachment.data
-        try await transport.prepare(id, recipients: recipients.map(\.address), mailboxes: try mailboxes(),
+        try await transport.prepare(id, recipients: recipients.map(\.address), mailboxes: mailboxes,
                                     seal: invitationSealer(for: recipients))
         try await transport.putBlob(blob, id: blobID, conversation: id)
         let name = String(attachment.name.prefix(200))
@@ -132,20 +135,25 @@ public final class Messenger: Sendable {
     }
 
     private func send(_ content: MessageContent, in id: ConversationID, attachmentData: Data? = nil) async throws -> ChatMessage {
-        let conversation = try conversation(id)
-        let recipients = try recipients(of: conversation)
-        let pgp: Bool
-        pgp = content.isNotice || conversation.pgp
-        let message = ChatMessage(id: UUID(), conversation: id, sender: identity.address, outgoing: true,
-                                  lamport: try store.nextLamport(in: id), sentAt: now(), pgp: pgp, content: content)
-        let payload = Payload(id: message.id, from: identity.address, conversation: id,
-                              group: try groupInfo(for: conversation), lamport: message.lamport, sentAt: message.sentAt, content: content)
-        let envelope = try seal(payload, pgp: pgp, to: readers(recipients))
-        try await transport.prepare(id, recipients: recipients.map(\.address), mailboxes: try mailboxes(),
+        // The app can be sent to the background, and its database suspended, at any of these steps.
+        let (message, envelope, recipients, mailboxes) = try await DatabaseSuspension.shared.retrying {
+            let conversation = try conversation(id)
+            let recipients = try recipients(of: conversation)
+            let pgp = content.isNotice || conversation.pgp
+            let message = ChatMessage(id: UUID(), conversation: id, sender: identity.address, outgoing: true,
+                                      lamport: try store.nextLamport(in: id), sentAt: now(), pgp: pgp, content: content)
+            let payload = Payload(id: message.id, from: identity.address, conversation: id,
+                                  group: try groupInfo(for: conversation), lamport: message.lamport, sentAt: message.sentAt, content: content)
+            return (message, try seal(payload, pgp: pgp, to: readers(recipients)), recipients, try mailboxes())
+        }
+        try await transport.prepare(id, recipients: recipients.map(\.address), mailboxes: mailboxes,
                                     seal: invitationSealer(for: recipients))
         try await transport.deliver(envelope, id: message.id, conversation: id, to: recipients.map(\.address))
-        try store.insert(message, attachment: attachmentData, now: now())
-        try store.markRead(id)   // whoever answers has read the chat
+        // Delivered: it must get into our own chat too, however long that takes.
+        try await DatabaseSuspension.shared.retrying {
+            try store.insert(message, attachment: attachmentData, now: now())
+            try store.markRead(id)   // whoever answers has read the chat
+        }
         return message
     }
 
@@ -383,12 +391,18 @@ public final class Messenger: Sendable {
                                    publicKey: key.data, source: .receivedOtherwise)
             // From the server's time of the notice on, the old key counts for nothing.
             let outcome = try contacts.offer(offer, from: identity, now: min(item.sent ?? now(), now()), changedAt: min(payload.sentAt, now())).outcome
-            if case .keyChanged = outcome { changedKey = true }
+            if case .keyChanged = outcome {
+                changedKey = true
+                // Now, not after the steps below: those can fail, and the next pass sees nothing new.
+                try await transport.retryRejected()
+            }
         }
 
         let message = ChatMessage(id: payload.id, conversation: payload.conversation, sender: sender.address, outgoing: false,
                                   lamport: try counter(of: payload), sentAt: payload.sentAt, pgp: envelope.mode == .pgp, content: payload.content)
-        let isNew = try store.insert(message, attachment: attachmentData, sent: item.sent, now: now())
+        let insert = { [store, now] in try store.insert(message, attachment: attachmentData, sent: item.sent, now: now()) }
+        // After a key change the notice may not open a second time, so it waits for the database here.
+        let isNew = changedKey ? try await DatabaseSuspension.shared.retrying(insert) : try insert()
         try await transport.confirm(item, in: payload.conversation, with: payload.conversation.kind == .direct ? sender.address : nil)
         if changedKey { return .keyChanged }
         return isNew ? .received : .duplicate
@@ -508,7 +522,7 @@ public final class Messenger: Sendable {
 
     private func createGroup(_ id: ConversationID, _ group: GroupInfo, contacts all: [Contact]) throws {
         let title = String(group.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxTitleLength))
-        introduce(group.members, known: Set(all.map(\.address)))
+        try introduce(group.members, known: Set(all.map(\.address)))
         try store.create(id, title: title.isEmpty ? "Group" : title,
                          members: group.members.map(\.address).filter { $0 != identity.address }, now: now())
     }
@@ -536,7 +550,7 @@ public final class Messenger: Sendable {
 
     /// Adds group members we haven't met as Unverified contacts, so we can read and write to them.
     /// Contacts we already have keep their own key: a group can never change a contact's key.
-    private func introduce(_ members: [GroupMember], known: Set<TransportAddress>) {
+    private func introduce(_ members: [GroupMember], known: Set<TransportAddress>) throws {
         for member in members where member.address != identity.address && !known.contains(member.address) {
             do {
                 guard member.publicKey.count <= ContactRules.maxKeyBytes else { throw KeyOfferError.keyTooLarge }
@@ -546,6 +560,8 @@ public final class Messenger: Sendable {
                 try contacts.offer(OfferedKey(displayName: name.isEmpty ? "Group member" : name, address: member.address,
                                               fingerprint: key.fingerprint.hex, publicKey: key.data, source: .receivedOtherwise),
                                    from: identity, now: now(), changedAt: Self.introduced)
+            } catch where Self.isTemporary(error) {
+                throw error   // the group isn't created yet, so the next pass starts again
             } catch {
                 Self.log.error("Skipped group member \(member.address.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
             }

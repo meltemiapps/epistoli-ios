@@ -3,6 +3,7 @@ import Foundation
 import EpistoliCore
 import KeyExchange
 import SealedCrypto
+import SealedStorage
 
 // Linking a new device by QR code (docs/LINKED_DEVICES.md, "Pairing protocol").
 //
@@ -389,7 +390,7 @@ public final class PhoneLink: Sendable {
             try? await store.delete(LinkSecrets.packageName(code))
             await cancel()
             new.removedAt = now().timeIntervalSince1970
-            try devices.merge(new)
+            try await DatabaseSuspension.shared.retrying { [new] in _ = try devices.merge(new) }
             throw LinkError.notSent
         }
     }

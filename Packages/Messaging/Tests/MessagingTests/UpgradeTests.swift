@@ -26,7 +26,7 @@ import SealedStorage
         func data(_ key: String) throws -> Data { try #require(meta[key] as? Data) }
         func string(_ key: String) throws -> String { try #require(meta[key] as? String) }
 
-        func open() throws -> any DatabaseWriter {
+        func open() throws -> SealedQueue {
             var migrator = DatabaseMigrator()
             ContactStore.registerMigrations(in: &migrator)
             ConversationStore.registerMigrations(in: &migrator)

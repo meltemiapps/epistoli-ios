@@ -18,7 +18,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "Messaging", dependencies: [
-            "EpistoliCore", "SealedCrypto", "KeyExchange",
+            "EpistoliCore", "SealedCrypto", "SealedStorage", "KeyExchange",
             .product(name: "GRDB", package: "GRDB.swift"),
         ]),
         .testTarget(name: "MessagingTests", dependencies: [

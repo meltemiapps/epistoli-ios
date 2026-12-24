@@ -25,7 +25,7 @@ let package = Package(
             .copy("Resources/eff_large_wordlist.txt"),
         ]),
         .target(name: "KeyExchangeTestSupport", dependencies: [
-            "SealedCrypto", .product(name: "GRDB", package: "GRDB.swift"),
+            "SealedCrypto", "SealedStorage", .product(name: "GRDB", package: "GRDB.swift"),
         ]),
         .testTarget(name: "KeyExchangeTests", dependencies: ["KeyExchange", "KeyExchangeTestSupport"]),
     ],

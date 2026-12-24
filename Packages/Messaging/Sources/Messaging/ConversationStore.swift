@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SealedStorage
 import EpistoliCore
 
 /// A chat as this phone sees it.
@@ -50,9 +51,9 @@ public struct ChatMessage: Equatable, Sendable, Identifiable {
 /// Conversations, messages and attachments, in the SQLCipher database next to the contacts.
 /// Attachments are kept decrypted only inside the encrypted database.
 public final class ConversationStore: Sendable {
-    private let db: any DatabaseWriter
+    private let db: SealedQueue
 
-    public init(db: any DatabaseWriter) { self.db = db }
+    public init(db: SealedQueue) { self.db = db }
 
     /// Adds this store's tables to the app's migrator. Migration names must never change.
     public static func registerMigrations(in migrator: inout DatabaseMigrator) {

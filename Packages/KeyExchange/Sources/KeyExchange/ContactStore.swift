@@ -1,12 +1,13 @@
 import Foundation
 import GRDB
+import SealedStorage
 import EpistoliCore
 
 /// Contacts and their key history, in the SQLCipher database. Public keys only.
 public final class ContactStore: Sendable {
-    private let db: any DatabaseWriter
+    private let db: SealedQueue
 
-    public init(db: any DatabaseWriter) {
+    public init(db: SealedQueue) {
         self.db = db
     }
 

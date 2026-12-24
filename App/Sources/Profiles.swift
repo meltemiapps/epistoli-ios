@@ -189,7 +189,12 @@ final class ProfileManager {
     func startReceiving() { for entry in entries where entry.model.phase == .ready { entry.model.startReceiving() } }
 
     /// After a push, in background refresh, and when the app comes to the front.
-    func receiveAll() async { for entry in entries { await entry.model.receiveNow() } }
+    func receiveAll() async {
+        await AppLifetime.shared.during("Fetching messages") { for entry in entries { await entry.model.receiveNow() } }
+    }
+
+    /// Back on screen, with the databases open again.
+    func reload() { for entry in entries { entry.model.retryIfFailed(); entry.model.reload() } }
 
     /// iCloud's alert is the same for every profile ("New message"), because naming the profile in
     /// it would tell Apple. When the app was woken and has fetched, it says which profile it was.

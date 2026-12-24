@@ -105,7 +105,10 @@ enum AttachmentImport {
     /// `file(at:source:)` on a background thread: a coordinated read waits for an iCloud download
     /// and must not block the main thread.
     static func fileInBackground(at url: URL, source: AttachmentSource) async throws -> OutgoingAttachment {
-        try await Task.detached(priority: .userInitiated) { try file(at: url, source: source) }.value
+        // The coordinator's claim on the file is a lock too.
+        try await AppLifetime.shared.during("Reading a file") {
+            try await Task.detached(priority: .userInitiated) { try file(at: url, source: source) }.value
+        }
     }
 
     private static func stamp(_ date: Date) -> String {

@@ -23,7 +23,7 @@ final class Device: @unchecked Sendable {
     let sync: SyncStore
     let folder: URL
     let wrapper: SecureEnclaveKeyWrapper
-    let database: any DatabaseWriter
+    let database: SealedQueue
     var me: Identity!
     var messenger: Messenger!
     var engine: SyncEngine!
