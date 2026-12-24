@@ -36,7 +36,7 @@ jobs:
     # Standard GitHub-hosted runner (the Xcode 27 image), free for public repositories.
     # Do not change to a -large/-xlarge runner (billed).
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       # Pinned to the release toolchain (TestFlight builds are archived with it), so a runner image
       # update can't change it silently. Xcode 27.2 (27B52) = Swift 6.4.2; its GopenPGP checksum is in
@@ -46,6 +46,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Show toolchain
         run: |
+          sw_vers
           xcodebuild -version
           swift --version
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -67,6 +68,14 @@ jobs:
         run: swift test --package-path Packages/KeyExchange
       - name: Test Messaging
         run: swift test --package-path Packages/Messaging
+      - name: Build and test the Mac app
+        # Loopback build with the sandbox entitlements only (Config/Base.xcconfig), signed ad hoc.
+        run: |
+          xcodebuild test \
+            -project Epistoli.xcodeproj \
+            -scheme EpistoliMac \
+            -destination "platform=macOS,arch=arm64" \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
       - name: Build and test
         run: |
           UDID=$(xcrun simctl list devices available -j | python3 -I -c '
