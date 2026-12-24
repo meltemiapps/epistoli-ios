@@ -1,5 +1,9 @@
 # Επιστολή (Epistoli)
 
+<a href="https://apps.apple.com/app/id6840466199"><img src="https://tools.applemarketingtools.com/api/badges/download-on-the-app-store/black/en-us" alt="Download on the App Store" height="40"></a>
+
+Website: [meltemiapps.co.uk/epistoli](https://meltemiapps.co.uk/epistoli/)
+
 An open-source, serverless family messenger for iPhone, iPad and Mac.
 
 There is no Epistoli server. Messages travel through the user's own cloud storage (iCloud in v1). Each chat can use OpenPGP end-to-end encryption, which is on by default. With PGP off, messages are still protected in transit by TLS and stored by the user's own cloud provider. Without PGP that provider can read them, and the app says so.
