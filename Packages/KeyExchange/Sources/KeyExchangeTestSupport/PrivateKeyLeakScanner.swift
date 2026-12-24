@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SealedStorage
 import SealedCrypto
 
 /// Looks for a private key in files, database contents and text, in the encodings a leak would
@@ -93,7 +94,7 @@ public struct PrivateKeyLeakScanner: Sendable {
     }
 
     /// Every text and blob value in every table of an open (decrypted) database.
-    public func scanDatabase(_ reader: any DatabaseReader) throws -> (findings: [Finding], valuesScanned: Int) {
+    public func scanDatabase(_ reader: SealedQueue) throws -> (findings: [Finding], valuesScanned: Int) {
         try reader.read { db in
             var findings: [Finding] = []
             var count = 0

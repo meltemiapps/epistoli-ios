@@ -5,6 +5,7 @@ import GRDB
 import KeyExchange
 import Messaging
 import SealedStorage
+import Synchronization
 
 /// Another profile on this device.
 struct Sibling: Sendable {
@@ -38,7 +39,7 @@ struct AppEnvironment: Sendable {
     let backups: any KeyBackupStore
     /// When this phone last backed up, and what the backup held (public information only).
     let ledger: KeyBackupLedger
-    let database: any DatabaseWriter
+    let database: SealedQueue
     let databaseURL: URL
     let secrets: KeychainStore
     let wrapperTag: String
@@ -61,6 +62,9 @@ struct AppEnvironment: Sendable {
         let databaseURL = support.appendingPathComponent("store.sqlite")
         let cloudState = support.appendingPathComponent("CloudKit", isDirectory: true)
         #if DEBUG || DEMO_DATA
+        // The in-process Mac tests open one window after another, each erasing the last one's data.
+        // Two connections, one of them to an erased file, would share the name of a journal.
+        try? opened.withLock { $0.removeValue(forKey: databaseURL)?.database }?.close()
         // UI tests (EraseRestoreDemo): `-uitest.reset YES` starts with no key at all;
         // `-uitest.reinstall YES` deletes what deleting the app deletes and keeps the Keychain.
         let sharedLoopback = loopbackRoot(default: container.appendingPathComponent(DemoData.isRequested ? "DemoLoopback" : "Loopback", isDirectory: true))
@@ -70,7 +74,7 @@ struct AppEnvironment: Sendable {
             try make(service: service, wrapperTag: service + ".wrapping-key", databaseURL: databaseURL,
                      loopbackRoot: support, cloudState: cloudState).eraseFromDevice()
         } else if UserDefaults.standard.bool(forKey: "uitest.reinstall") {
-            for suffix in ["", "-wal", "-shm"] {
+            for suffix in ["", "-wal", "-shm", "-journal"] {
                 try? FileManager.default.removeItem(atPath: databaseURL.path + suffix)
             }
             try? FileManager.default.removeItem(at: support.appendingPathComponent("install-marker"))
@@ -105,6 +109,11 @@ struct AppEnvironment: Sendable {
                         profile: profile, support: container)
     }
 
+    #if DEBUG || DEMO_DATA
+    private struct Opened: Sendable { weak var database: SealedQueue? }
+    private static let opened = Mutex<[URL: Opened]>([:])
+    #endif
+
     /// The loopback transport's shared folder (section 4). Simulators on one Mac pass the same
     /// folder with the launch argument `-loopback.root <path>`; otherwise messages stay on this phone.
     static func loopbackRoot(default fallback: URL) -> URL {
@@ -135,6 +144,9 @@ struct AppEnvironment: Sendable {
         let wrapper = try SecureEnclaveKeyWrapper(tag: wrapperTag)
         let key = try DatabaseKeyProvider(store: secrets, wrapper: wrapper).key()
         let database = try SealedDatabase.open(at: databaseURL, key: key, migrator: migrator)
+        #if DEBUG || DEMO_DATA
+        opened.withLock { $0[databaseURL] = Opened(database: database) }
+        #endif
         return AppEnvironment(identities: IdentityStore(store: secrets, wrapper: wrapper),
                               contacts: ContactStore(db: database), conversations: ConversationStore(db: database),
                               sync: SyncStore(db: database),
@@ -182,7 +194,7 @@ struct AppEnvironment: Sendable {
             try secrets.delete(account)
         }
         SecureEnclaveKeyWrapper.deleteKey(tag: wrapperTag)
-        for suffix in ["", "-wal", "-shm"] {
+        for suffix in ["", "-wal", "-shm", "-journal"] {
             let url = URL(fileURLWithPath: databaseURL.path + suffix)
             if files.fileExists(atPath: url.path) { try files.removeItem(at: url) }
         }

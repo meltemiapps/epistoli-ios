@@ -59,6 +59,10 @@ final class AppModel {
     /// Our contacts no longer fit in the item linked devices read, so they aren't kept in step.
     private(set) var syncTooLarge = false
     private var receiving: Task<Void, Never>?
+    /// Work that writes to the database runs inside `lifetime.during`, so that the app isn't suspended in the middle.
+    @ObservationIgnored var lifetime = AppLifetime.shared
+    /// What each chat showed last, for when the database is suspended.
+    @ObservationIgnored private var lastMessages: [ConversationID: [ChatMessage]] = [:]
 
     init(environment: @escaping () throws -> AppEnvironment = { try AppEnvironment.live() }, defaults: UserDefaults = .standard,
          profile: ProfileID = .first) {
@@ -78,6 +82,7 @@ final class AppModel {
         foundBackups = []
         restoreChoices = []
         linkedDevices = []
+        lastMessages = [:]
         do {
             var opened = try makeEnvironment()
             if try opened.sync.isInstalling() {
@@ -152,6 +157,10 @@ final class AppModel {
 
     /// With CloudKit, the address is our iCloud user, so this needs iCloud to be signed in.
     func createIdentity(name: String) async throws {
+        try await lifetime.during("Creating the key") { try await createIdentityNow(name: name) }
+    }
+
+    private func createIdentityNow(name: String) async throws {
         guard let env else { return }
         if let main = try await env.newAddress() {
             // A further profile gets a random address, so it has nothing in common with the first.
@@ -282,7 +291,13 @@ final class AppModel {
         let interval: Duration = transportKind == .cloudkit ? .seconds(30) : .seconds(1)
         receiving = Task { [weak self] in
             while !Task.isCancelled {
+                // In the background only a push or background refresh fetches: this would keep an
+                // iPhone awake. A Mac app goes on receiving behind other windows.
+                #if os(iOS)
+                if self?.lifetime.isBackground == false { await self?.receiveNow() }
+                #else
                 await self?.receiveNow()
+                #endif
                 try? await Task.sleep(for: interval)
             }
         }
@@ -292,10 +307,12 @@ final class AppModel {
     /// One pass at a time. A call during a pass gets a pass of its own afterwards: the push that
     /// caused it may be about something the running pass has already gone by.
     func receiveNow() async {
-        let previous = pass
-        let next = Task { await previous?.value; await self.receivePass() }
-        pass = next
-        await next.value
+        await lifetime.during("Fetching messages") {
+            let previous = pass
+            let next = Task { await previous?.value; await self.receivePass() }
+            pass = next
+            await next.value
+        }
     }
 
     private func receivePass() async {
@@ -333,6 +350,16 @@ final class AppModel {
         if let report { onReceive(report) }
     }
 
+    /// The app is back on screen. What a pass stored just before the databases were suspended may
+    /// not have been shown yet.
+    func reload() {
+        guard env != nil else { return }
+        try? reloadContacts()
+        reloadConversations()
+        reloadDevices()
+        refreshBackupStatus()
+    }
+
     /// The chat is on screen: everything in it has been read, here and on linked devices.
     func markRead(_ id: ConversationID) {
         guard let env, conversation(id)?.unread ?? 0 > 0, (try? env.conversations.markRead(id)) == true else { return }
@@ -345,16 +372,20 @@ final class AppModel {
         guard linkedDevices.count > 1, let engine else { return }
         pushing?.cancel()
         pushing = Task {
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled else { return }
-            await Task.detached { try? await engine.push() }.value
+            await lifetime.during("Updating linked devices") {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                await Task.detached { try? await engine.push() }.value
+            }
         }
     }
 
     var unreadTotal: Int { conversations.reduce(0) { $0 + $1.unread } }
 
     private func reloadConversations() {
-        conversations = (try? env?.conversations.conversations()) ?? []
+        if let env {
+            if let found = try? env.conversations.conversations() { conversations = found }
+        } else { conversations = [] }
         revision += 1
     }
 
@@ -373,7 +404,9 @@ final class AppModel {
 
     func messages(in id: ConversationID) -> [ChatMessage] {
         _ = revision
-        return (try? env?.conversations.messages(in: id)) ?? []
+        guard let env else { return [] }
+        if let found = try? env.conversations.messages(in: id) { lastMessages[id] = found }
+        return lastMessages[id] ?? []
     }
 
     func attachmentData(of message: ChatMessage) -> Data? {
@@ -382,7 +415,8 @@ final class AppModel {
 
     /// `false` for a file that stayed on the phone when this device was linked.
     func hasAttachment(_ message: ChatMessage) -> Bool {
-        (try? env?.conversations.hasAttachmentData(of: message.id)) ?? false
+        guard let env else { return false }
+        return (try? env.conversations.hasAttachmentData(of: message.id)) ?? true   // the database is suspended: it can't be told
     }
 
     /// The chat's name: the contact's name for a direct chat, the title for a group.
@@ -437,9 +471,11 @@ final class AppModel {
         }
         sending += 1
         defer { sending -= 1 }
-        let result: Result<ChatMessage, any Error> = await Task.detached {
-            do { return .success(try await action(messenger)) } catch { return .failure(error) }
-        }.value
+        let result: Result<ChatMessage, any Error> = await lifetime.during("Sending") {
+            await Task.detached {
+                do { return .success(try await action(messenger)) } catch { return .failure(error) }
+            }.value
+        }
         if case .failure(let error) = result { sendError = Self.describe(error) } else { sendError = nil }
         reloadConversations()
     }
@@ -476,7 +512,9 @@ extension AppModel {
     }
 
     func refreshBackupStatus() {
-        guard let env, let contents = try? currentBackupContents() else { backupStatus = .none; return }
+        let contents: KeyBackupContents?
+        do { contents = try currentBackupContents() } catch where DatabaseSuspension.isSuspension(error) { return } catch { contents = nil }
+        guard let env, let contents else { backupStatus = .none; return }
         backupStatus = env.ledger.status(of: contents)
     }
 
@@ -645,6 +683,10 @@ extension AppModel {
     ///   - replacing: a new passphrase was asked for. Otherwise a backup made by another linked
     ///     device isn't replaced: this device doesn't know about it.
     func backUp(passphrase: String, checkingExisting: Bool, replacing: Bool = false) async throws {
+        try await lifetime.during("Backing up") { try await backUpNow(passphrase: passphrase, checkingExisting: checkingExisting, replacing: replacing) }
+    }
+
+    private func backUpNow(passphrase: String, checkingExisting: Bool, replacing: Bool) async throws {
         guard let env, let identity, let contents = try currentBackupContents() else { return }
         let store = env.backupStore(for: identity), isShared = currentDevices.count > 1
         try await Task.detached {
@@ -711,7 +753,10 @@ extension AppModel {
         return linkedDevices.filter { !$0.isRemoved }.sorted { ($0.id == me ? 0 : 1, $0.linkedAt) < ($1.id == me ? 0 : 1, $1.linkedAt) }
     }
 
-    fileprivate func reloadDevices() { linkedDevices = (try? env?.sync.devices()) ?? [] }
+    fileprivate func reloadDevices() {
+        guard let env else { linkedDevices = []; return }
+        if let found = try? env.sync.devices() { linkedDevices = found }
+    }
 
     /// First screen › Link to my phone: makes the QR code.
     func startLink() async throws -> NewDeviceLink {
@@ -727,6 +772,10 @@ extension AppModel {
     /// The phone approved: puts the key, contacts and messages in place, the key wrapped by this
     /// device's own Secure Enclave key.
     func finish(_ link: NewDeviceLink, _ package: LinkPackage) async throws {
+        try await lifetime.during("Linking") { try await finishNow(link, package) }
+    }
+
+    private func finishNow(_ link: NewDeviceLink, _ package: LinkPackage) async throws {
         guard let env, identity == nil else { throw LinkError.interrupted }
         try refuseIfOnThisDevice(package.identity.address)
         do {
@@ -753,6 +802,10 @@ extension AppModel {
     /// Settings › Linked devices › Link a device: checks the scanned code and answers it.
     /// Cancelling the task tells the new device to stop waiting.
     func scan(linkCode text: String) async throws -> PhoneLink {
+        try await lifetime.during("Linking") { try await scanNow(linkCode: text) }
+    }
+
+    private func scanNow(linkCode text: String) async throws -> PhoneLink {
         guard let env else { throw LinkError.interrupted }
         let link = try await PhoneLink.start(scanned: text, store: env.items, used: env.sync).wait(every: .milliseconds(700), limit: 60)
         if Task.isCancelled { await Task { await link.cancel() }.value; throw CancellationError() }
@@ -763,6 +816,10 @@ extension AppModel {
     /// hasn't after half a minute, it is in the list all the same and can be unlinked.
     @discardableResult
     func approve(_ link: PhoneLink, tries: Int = 40) async throws -> Bool {
+        try await lifetime.during("Linking") { try await approveNow(link, tries: tries) }
+    }
+
+    private func approveNow(_ link: PhoneLink, tries: Int) async throws -> Bool {
         guard let env, let identity else { throw LinkError.interrupted }
         let name = Platform.deviceName, kind = Platform.deviceKind, places = await messenger?.places()
         let backup: LinkPackage.Backup? = switch backupStatus {
@@ -788,6 +845,10 @@ extension AppModel {
 
     /// Asks the device to erase this profile. It does so when it next reaches iCloud.
     func unlink(_ device: LinkedDevice) async throws {
+        try await lifetime.during("Unlinking") { try await unlinkNow(device) }
+    }
+
+    private func unlinkNow(_ device: LinkedDevice) async throws {
         guard let engine else { return }
         try await Task.detached { try await engine.unlink(device.id) }.value
         reloadDevices()
@@ -797,6 +858,10 @@ extension AppModel {
     /// and has to be linked again; contacts are told, and see a key change. It happens here at once,
     /// even without a connection: iCloud, the other devices and the contacts hear of it when they can.
     func unlinkAllAndChangeKey() async throws {
+        try await lifetime.during("Changing the key") { try await unlinkAllAndChangeKeyNow() }
+    }
+
+    private func unlinkAllAndChangeKeyNow() async throws {
         guard let env, let identity, let engine, let messenger else { return }
         await finishMessaging()
         guard self.env?.databaseURL == env.databaseURL, self.identity?.fingerprint == identity.fingerprint else { return }   // unlinked meanwhile

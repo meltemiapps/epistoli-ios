@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SealedStorage
 import EpistoliCore
 
 /// One of the devices that share an identity.
@@ -38,9 +39,9 @@ public struct RemovalNotice: Codable, Equatable, Sendable {
 
 /// What this device knows about linked devices, in the profile's encrypted database.
 public final class SyncStore: Sendable {
-    private let db: any DatabaseWriter
+    private let db: SealedQueue
 
-    public init(db: any DatabaseWriter) { self.db = db }
+    public init(db: SealedQueue) { self.db = db }
 
     /// Migration names must never change.
     public static func registerMigrations(in migrator: inout DatabaseMigrator) {

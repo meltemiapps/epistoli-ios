@@ -48,7 +48,12 @@ struct RootView: View {
             .environment(active.model)
             .environment(active.appearance)
             .id(active.id)   // nothing on screen carries over from one profile to another
-            .task { profiles.startReceiving() }
+            .task {
+                profiles.startReceiving()
+                #if DEBUG || DEMO_DATA
+                SoakSender.send(from: profiles.entries[0].model)
+                #endif
+            }
             .alert("Profile unlinked", isPresented: Binding(get: { profiles.notice != nil }, set: { if !$0 { profiles.notice = nil } })) {
                 Button("OK") {}
             } message: {

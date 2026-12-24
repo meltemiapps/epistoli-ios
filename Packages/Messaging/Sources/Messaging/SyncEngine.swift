@@ -5,6 +5,7 @@ import Synchronization
 import EpistoliCore
 import KeyExchange
 import SealedCrypto
+import SealedStorage
 
 /// A chat as linked devices tell each other about it. The messages themselves travel in the chat.
 public struct SyncChat: Codable, Equatable, Sendable {
@@ -71,6 +72,8 @@ public final class SyncEngine: Sendable {
     private let now: @Sendable () -> Date
     private let turns = Turns()
     private let halted = Mutex(false)
+    /// Merged but not reported yet: a pass can be cut short after it.
+    private let contactsChanged = Mutex(false)
 
     public init(identity: Identity, contacts: ContactStore, conversations: ConversationStore, store: SyncStore, cloud: any PrivateStore,
                 now: @escaping @Sendable () -> Date = Date.init) {
@@ -150,7 +153,9 @@ public final class SyncEngine: Sendable {
                 guard try store.value(seen) != digest else { continue }
                 try checkRunning()
                 do {
-                    try merge(open(sealed, from: device.id), into: &report)
+                    try await merge(open(sealed, from: device.id), into: &report)
+                } catch where Messenger.isTemporary(error) {
+                    throw error   // our database, not their state: it isn't "seen", so the next pass reads it again
                 } catch {
                     // Damaged or not ours: leave our data alone. A newer state replaces it.
                     Self.log.error("Skipped a device state: \(String(describing: error), privacy: .public)")
@@ -160,6 +165,7 @@ public final class SyncEngine: Sendable {
             }
         }
         do { try await pushNow() } catch PrivateStoreError.tooLarge { report.tooLarge = true }
+        report.contactsChanged = contactsChanged.withLock { changed in defer { changed = false }; return changed }
         return report
     }
 
@@ -202,24 +208,27 @@ public final class SyncEngine: Sendable {
         return state
     }
 
-    private func merge(_ state: DeviceState, into report: inout SyncReport) throws {
+    private func merge(_ state: DeviceState, into report: inout SyncReport) async throws {
         for device in state.devices where try store.merge(device) { report.changed = true }
         for item in state.contacts {
             let contact = try item.contact.contact()
             guard contact.address != identity.address else { continue }
-            if try contacts.merge(contact, changed: item.changed, now: now()) { report.changed = true; report.contactsChanged = true }
+            if try contacts.merge(contact, changed: item.changed, now: now()) { report.changed = true; contactsChanged.withLock { $0 = true } }
         }
         for (address, time) in state.deleted {
             guard let address = TransportAddress(rawValue: address), try contacts.mergeDeletion(of: address, at: time) else { continue }
             // As on the device where the contact was deleted: the one-to-one chat goes too.
-            if let chat = ConversationID.direct(identity.address, address) { try conversations.delete(chat) }
+            if let chat = ConversationID.direct(identity.address, address) {
+                // The deletion counts only once, so its second half waits if the database is suspended.
+                try await DatabaseSuspension.shared.retrying { try conversations.delete(chat) }
+            }
             report.changed = true
         }
-        if try merge(state.chats) { report.changed = true }
+        if try await merge(state.chats) { report.changed = true }
         if try conversations.markRead(elsewhere: state.read) { report.changed = true }
     }
 
-    func merge(_ chats: [SyncChat]) throws -> Bool {
+    func merge(_ chats: [SyncChat]) async throws -> Bool {
         var changed = false
         let known = Set(try contacts.all().map(\.address))
         for chat in chats {
@@ -234,7 +243,7 @@ public final class SyncEngine: Sendable {
                     try conversations.create(chat.id, title: chat.title, members: chat.members, now: now())
                 case .channel, .assistant: continue
                 }
-                try conversations.adopt(chat.id, pgp: chat.pgp, lamport: chat.lamport)
+                try await DatabaseSuspension.shared.retrying { try conversations.adopt(chat.id, pgp: chat.pgp, lamport: chat.lamport) }
                 changed = true
             }
         }
@@ -253,7 +262,7 @@ public final class SyncEngine: Sendable {
             // Tell iCloud first, so an unreachable iCloud leaves the list as it was.
             let request = try request(removing: known)
             try await cloud.put(request.sealed, name: request.name)
-            try store.merge(known)
+            try await DatabaseSuspension.shared.retrying { _ = try store.merge(known) }
             try? await pushNow()
             for listOnly in [true, false] { try? await cloud.delete(itemName(device, listOnly: listOnly)) }
         }

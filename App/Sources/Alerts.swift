@@ -60,6 +60,7 @@ final class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
     nonisolated static var refreshTaskID: String { (Bundle.main.bundleIdentifier ?? "app") + ".refresh" }
 
     private func launched() {
+        AppLifetime.shared.start()
         UNUserNotificationCenter.current().delegate = self
         // Alerts were allowed earlier: register again, as Apple asks apps to do at every launch.
         if UserDefaults.standard.bool(forKey: AlertPermission.askedKey) { Platform.registerForPushes() }
@@ -253,6 +254,29 @@ enum SoakRefresh {
             let defaults = UserDefaults.standard
             defaults.set(defaults.integer(forKey: "soak.refreshCount") + 1, forKey: "soak.refreshCount")
             NotificationCenter.default.post(name: AppDelegate.fetchRequested, object: nil)
+        }
+    }
+}
+#endif
+
+#if DEBUG || DEMO_DATA
+/// Soak test only: sends a message every two seconds. `soak.sent` and `soak.stored` count what was
+/// sent and what is in the chat.
+enum SoakSender {
+    @MainActor static func send(from model: AppModel) {
+        guard UserDefaults.standard.bool(forKey: "soak.refresh") else { return }
+        Task {
+            var sent = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard let chat = model.conversations.first?.id else { continue }
+                await model.send(text: "soak \(sent)", in: chat)
+                sent += 1
+                let texts = model.messages(in: chat).compactMap { if case .text(let text) = $0.content { text } else { nil } }.filter { $0.hasPrefix("soak ") }
+                UserDefaults.standard.set(sent, forKey: "soak.sent")
+                UserDefaults.standard.set(Set(texts).count == texts.count ? texts.count : -1, forKey: "soak.stored")
+                UserDefaults.standard.set(AppLifetime.shared.isBackground, forKey: "soak.background")
+            }
         }
     }
 }

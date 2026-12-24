@@ -185,7 +185,7 @@ private func texts(_ model: AppModel, _ id: ConversationID) -> [String] {
         let mac = bench.model("mac")
         try await mac.createIdentity(name: "Μαρία")
         let env = try #require(mac.env)
-        try await env.database.write { try $0.execute(sql: "INSERT INTO syncValue (name, value) VALUES ('installing', x'01')") }
+        try env.database.write { try $0.execute(sql: "INSERT INTO syncValue (name, value) VALUES ('installing', x'01')") }
         let again = bench.model("mac")
         #expect(again.phase == .onboarding)
         #expect(try again.env?.identities.load() == nil)

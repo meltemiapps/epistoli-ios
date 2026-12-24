@@ -179,7 +179,7 @@ final class MacWindow {
         try await w.until("both show digits", 40) { w.digits("link.digits").count == 6 && w.digits("peer.digits").count == 6 }
         #expect(w.digits("link.digits") == w.digits("peer.digits"))
         try await w.press("peer.approve")
-        try await w.until("the chats are here", 60) { w.has("chat.Alex") && w.has("chat.Οικογένεια") }
+        try await w.until("the chats are here (\(w.text("peer.status")) / \(w.text("link.error")))", 60) { w.has("chat.Alex") && w.has("chat.Οικογένεια") }
         try await w.press("peer.write")
         try await w.until("the phone's message") { w.shows("Written on the other device") }
         let before = Int(w.text("peer.counts").prefix { $0.isNumber }) ?? 0
