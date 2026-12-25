@@ -14,7 +14,7 @@
     <img src="icon-256.png" alt="" width="72" height="72">
     <div>
       <p class="name">Επιστολή · Epistoli</p>
-      <p class="tagline">Private family messenger for iPhone, iPad and Mac</p>
+      <p class="tagline">Private family messenger for iPhone, iPad, Mac and Android</p>
     </div>
   </header>
 
@@ -27,9 +27,10 @@
 
   <section class="card">
     <h1>Privacy policy</h1>
-    <p class="meta">Effective date: 23 December 2026. Linked devices, profiles and the Mac app need version 1.1.</p>
-    <p>Epistoli is made by Meltemi Apps ("we"). This policy explains what happens to your information when you use the Epistoli app on iPhone, iPad or Mac.</p>
+    <p class="meta">Effective date: 25 December 2026. The Android app is in testing. Linked devices, profiles and the Mac app need version 1.1.</p>
+    <p>Epistoli is made by Meltemi Apps ("we"). This policy explains what happens to your information when you use the Epistoli app on iPhone, iPad, Mac or Android.</p>
     <p><strong>In short: we collect no data.</strong> There are no accounts, analytics, tracking or advertising. We don't run servers for the app, and we can't read your messages.</p>
+    <p><strong>What Apple and Google can see.</strong> Your messages travel through Apple's iCloud on iPhone, iPad and Mac, and through your own Google Drive on Android. So Apple, or Google on Android, can see who talks to whom and when. They can't read your messages, photos or files while PGP is on. PGP is on unless someone in the chat turns it off for that chat.</p>
   </section>
 
   <section class="card">
@@ -39,11 +40,12 @@
   </section>
 
   <section class="card">
-    <h2>Where your messages and photos are kept</h2>
+    <h2>Where your messages and photos are kept on iPhone, iPad and Mac</h2>
     <p>Epistoli uses Apple's CloudKit to deliver and store chats in iCloud. We have no access to that data.</p>
     <ul>
       <li><strong>Chats:</strong> each chat is kept in the private iCloud storage of the person who started it, and shared only with the people in that chat through iCloud sharing. This includes messages, photos and files.</li>
-      <li><strong>Encryption:</strong> messages, photos and files are encrypted end to end with OpenPGP before they leave your device, so only the people in the chat can read them. PGP is on for every chat by default. If someone in a chat turns it off, everyone in the chat sees the change. New messages are then signed and protected in transit and by iCloud, but they're no longer end-to-end encrypted.</li>
+      <li><strong>Encryption:</strong> messages, photos and files are encrypted end to end with OpenPGP before they leave your device, so only the people in the chat can read them. PGP is on for every chat by default. If someone in a chat turns it off, everyone in the chat sees the change. New messages are then signed and protected in transit and by iCloud, but they're no longer end-to-end encrypted, and Apple could technically read them.</li>
+      <li><strong>What Apple can see:</strong> which iCloud accounts share a chat, and when messages are sent and how large they are. It can't read what they say while PGP is on.</li>
       <li><strong>Invitations:</strong> to tell a new member where a chat is, the app leaves a short invitation in CloudKit's public database. It's always encrypted to that person, holds no names, message text or Apple ID, and is deleted within 7 days.</li>
       <li><strong>Key backup:</strong> if you back up your key, your key and contact list are encrypted on your device with your passphrase (for example, the six words the app suggests). The encrypted backup is then stored in your own private iCloud storage. Nobody can open it without the passphrase, including us. You can delete it in the app at any time.</li>
     </ul>
@@ -53,9 +55,25 @@
     <p>Apple's handling of iCloud data is covered by Apple's own privacy policy.</p>
   </section>
 
+  <section class="card" id="android">
+    <h2>On Android</h2>
+    <p>The Android app has no iCloud, so it uses Google Drive. We have no access to that data either.</p>
+    <ul>
+      <li><strong>Chats:</strong> what you write is kept in your own Google Drive, in folders the app makes there, until the people in the chat have fetched it. The app deletes your messages and files from there after 90 days, while you use it. If you change to another Google account, what you sent from the old one stays there until you delete it. Received messages stay on your phone, in an encrypted database.</li>
+      <li><strong>What Google can see:</strong> who talks to whom and when, as Apple can on iPhone. Google can see which account made each folder, the times and sizes of files, and which internet addresses read them. It can't read your messages, photos or files while PGP is on.</li>
+      <li><strong>If someone turns PGP off for a chat:</strong> Google can read new messages, photos and files in that chat, and so can anyone who gets hold of the chat's link. Everyone in the chat sees the change.</li>
+      <li><strong>What your contacts can see:</strong> they read your folders by link, and Google tells anyone who has a folder's link who owns it. So <strong>anyone who has your code, or is in a group with you, can find out the name, photo and email address of your Google account</strong>. The app doesn't show it to them. If you don't want that, use a separate Google account.</li>
+      <li><strong>Links:</strong> anyone with a folder's link can open it. A chat folder's link is given only inside encrypted invitations. Your contact code holds the link of one more folder, which contains only encrypted invitations. Someone who has your code can count them, but not read them or see who they're for.</li>
+      <li><strong>What the app may do in your Google Drive:</strong> only see, make and delete its own files. It can't see the rest of your Drive. It asks Google for your account's address, to connect to the same account again, and keeps it on your phone. We don't receive it.</li>
+      <li><strong>Your key:</strong> it's made on your phone and wrapped by a key in the Android Keystore. If you make a backup, your key and contacts are encrypted with your passphrase and saved to a file you choose.</li>
+      <li><strong>Google's software:</strong> the app uses Google Play services on your phone to ask for this access.</li>
+    </ul>
+    <p>Google's handling of your account and Drive is covered by Google's own privacy policy. You can take the app's access away at any time in your Google Account, under third-party apps and services.</p>
+  </section>
+
   <section class="card">
     <h2>Your key stays on your devices</h2>
-    <p>Your private key is created on your device and stored in its Keychain, wrapped by a key held in the device's Secure Enclave. Contacts and chats are kept on the device in an encrypted database.</p>
+    <p>On iPhone, iPad and Mac, your private key is created on your device and stored in its Keychain, wrapped by a key held in the device's Secure Enclave. Contacts and chats are kept on the device in an encrypted database.</p>
     <p>The private key leaves your device only in two cases, and only if you choose them: inside the passphrase-encrypted backup, and when you approve linking another of your own devices. Both are described above.</p>
   </section>
 
@@ -88,6 +106,7 @@
       <li><strong>Key:</strong> in the app, go to Settings › Backup › Erase key from this device. Do this in each profile, and on each linked device.</li>
       <li><strong>Everything on your device:</strong> delete the app.</li>
       <li><strong>Data in iCloud:</strong> on iPhone or iPad, open Settings › [your name] › iCloud › Storage (or Manage Account Storage), then Epistoli › Delete Data. On a Mac: System Settings › [your name] › iCloud › Manage.</li>
+      <li><strong>Data in Google Drive (Android):</strong> delete the folders whose names begin with "door-" and "c-", then empty the bin.</li>
     </ul>
     <p>The <a href="support.html#delete">support page</a> has step-by-step instructions.</p>
   </section>

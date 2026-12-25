@@ -14,7 +14,7 @@
     <img src="icon-256.png" alt="" width="72" height="72">
     <div>
       <p class="name">Επιστολή · Epistoli</p>
-      <p class="tagline">Private family messenger for iPhone, iPad and Mac</p>
+      <p class="tagline">Private family messenger for iPhone, iPad, Mac and Android</p>
     </div>
   </header>
 
@@ -27,8 +27,9 @@
 
   <section class="card">
     <h1>Support</h1>
-    <p>Epistoli is a private messenger for families and close friends. There's no account to create. You add people by scanning their QR code in person, and messages are end-to-end encrypted with OpenPGP and kept in iCloud.</p>
-    <p>You need an iPhone, iPad or Mac signed in to iCloud. Each person needs their own device with Epistoli installed. The Mac app, linked devices and profiles need version 1.1 or later.</p>
+    <p>Epistoli is a private messenger for families and close friends. There's no account to create. You add people by scanning their QR code in person, and messages are end-to-end encrypted with OpenPGP and kept in iCloud, or on Android in your own Google Drive.</p>
+    <p>You need an iPhone, iPad or Mac signed in to iCloud. Each person needs their own device with Epistoli installed. The Mac app, linked devices and profiles need version 1.1 or later. The Android app is in testing: see <a href="#android">On Android</a>.</p>
+    <p><strong>What Apple and Google can see:</strong> Apple can see who talks to whom and when on iPhone, iPad and Mac. Google can on Android. Neither can read messages, photos or files while PGP is on.</p>
     <p>Can't find an answer here? Email <a href="mailto:support@meltemiapps.co.uk">support@meltemiapps.co.uk</a>.</p>
   </section>
 
@@ -118,6 +119,29 @@
       <li><strong>Erase your key:</strong> in Epistoli, go to <strong>Settings › Backup › Erase key from this device</strong>. This is available when your backup is up to date, so you can still restore later. Do it in each profile, and on each linked device. To remove the backup too, tap <strong>Delete backup</strong> first.</li>
       <li><strong>Delete the app:</strong> touch and hold the Epistoli icon, then tap <strong>Remove App › Delete App</strong>. This removes your contacts and chats from the device. On a Mac, move Epistoli from Applications to the Bin.</li>
       <li><strong>Remove Epistoli data from iCloud:</strong> open the <strong>Settings</strong> app, tap your name, then <strong>iCloud › Storage</strong> (or <strong>Manage Account Storage</strong>), then <strong>Epistoli › Delete Data</strong>. This deletes the chats you started and your key backup. Copies of shared chats stay in the iCloud of whoever started them.</li>
+    </ol>
+  </section>
+
+  <section class="card" id="android">
+    <h2>On Android</h2>
+    <p>You need Android 9 or later, Google Play services and a personal Google account with some free space in Google Drive. Work, school and children's accounts often don't allow the sharing the app needs. The Android app and the iPhone app can't message each other yet.</p>
+    <h3>Connecting Google Drive</h3>
+    <ol>
+      <li>Type your name, tap <strong>Create my key</strong> and choose a Google account. Anyone who has your code, or is in a group with you, can find out its name, photo and email address, so choose one you don't mind them knowing.</li>
+      <li>Allow access to the files the app makes. It can't see anything else in your Drive.</li>
+    </ol>
+    <p>If messages can't be sent, open <strong>Settings › Google Drive</strong> and tap <strong>Connect again</strong>. Choose the account you used before, or your code changes.</p>
+    <h3>Using another Google account</h3>
+    <p>In the same place, tap <strong>Get a new code</strong>. Your key, contacts and chats stay, but your contacts have to scan your new code before your messages reach them.</p>
+    <h3>PGP off</h3>
+    <p>Google can see who talks to whom and when, as Apple can on iPhone. If someone turns PGP off for a chat, Google can also read what is written there from then on.</p>
+    <h3>Back up and restore</h3>
+    <p>Go to <strong>Settings › Backup › Back up now</strong>, write down the six words, type them back and choose where to save the file. On a new phone, tap <strong>Restore from a backup file</strong> on the first screen, type the words, then connect the same Google account.</p>
+    <h3>Deleting your data</h3>
+    <ol>
+      <li>In the app: <strong>Settings › Backup › Erase key from this device</strong>. Then uninstall it, with "Keep app data" unticked.</li>
+      <li>In Google Drive: delete the folders whose names begin with "door-" and "c-", then empty the bin. Your contacts keep what they've already received.</li>
+      <li>In your Google Account: remove Epistoli under third-party apps and services.</li>
     </ol>
   </section>
 
